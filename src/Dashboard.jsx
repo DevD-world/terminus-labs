@@ -5,7 +5,7 @@ import {
   AlertTriangle, BellRing, Briefcase, CheckCircle2, AlertCircle, Bot, Sunrise, X,
   List, LayoutGrid, ShieldAlert, ShieldCheck, UserPlus, UserX,
   DollarSign, IndianRupee, TrendingUp, PieChart,
-  Building2, MapPin, Loader2, Mic, Video, Clock, Plus, BookOpen
+  Building2, MapPin, Loader2, Mic, Video, Clock, Plus, BookOpen, User
 } from 'lucide-react';
 import { collection, onSnapshot, query, addDoc, serverTimestamp, doc, deleteDoc, updateDoc, arrayUnion, setDoc } from 'firebase/firestore';
 import { GoogleGenerativeAI } from '@google/generative-ai';
@@ -15,7 +15,7 @@ import { signOut, getAuth, createUserWithEmailAndPassword } from 'firebase/auth'
 import { useStore } from './store';
 import ChatCopilot from './components/ChatCopilot';
 import ClientWorkspace from './components/ClientWorkspace'; 
-
+import ProfileSettings from './components/ProfileSettings'; // Adjust path if needed
 const firebaseConfig = {
   apiKey: "AIzaSyD1c8eX08n7bF5gf0UjMo_I1p_TKO5Twu0",
   authDomain: "terminus-labs-2c7e2.firebaseapp.com",
@@ -745,6 +745,15 @@ export default function SalesOS() {
 
           <div className="p-4 border-t border-gray-800 shrink-0 bg-[#161B2C]">
             <div className="flex items-center gap-3 p-2 rounded-lg group">
+              <button 
+  onClick={() => setActiveView('profile')}
+  className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
+    activeView === 'profile' ? 'bg-[#8B5CF6] text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+  }`}
+>
+  <User size={20} />
+  <span>Profile</span>
+</button>
               <div className="w-8 h-8 rounded-full bg-indigo-500 flex items-center justify-center text-white font-bold text-sm shrink-0">{currentUserEmail.charAt(0).toUpperCase()}</div>
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium text-white truncate">{currentUserEmail.split('@')[0]}</p>
@@ -1213,6 +1222,8 @@ export default function SalesOS() {
           </div>
         )}
 
+        {activeView === 'profile' && <ProfileSettings />}
+
       </main>
 
       {/* --- FLOATING ACTION BUTTONS (Voice & Copilot) --- */}
@@ -1243,6 +1254,7 @@ export default function SalesOS() {
           >
             <Bot size={28} className="group-hover:animate-pulse" />
           </button>
+          
         </div>
       )}
 
