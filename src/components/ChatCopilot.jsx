@@ -1,6 +1,9 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Bot, X, Send, Sparkles, Database, Loader2 } from 'lucide-react';
 import { GoogleGenerativeAI } from '@google/generative-ai';
+// --- 1. ADD FIREBASE IMPORTS FOR THE EXECUTOR ---
+import { db } from '../lib/firebase'; 
+import { collection, addDoc, updateDoc, doc } from 'firebase/firestore';
 
 export default function ChatCopilot({ 
   isOpen, 
@@ -11,19 +14,40 @@ export default function ChatCopilot({
   const [messages, setMessages] = useState([
     { 
       sender: 'ai', 
-      text: 'System connected. I have full semantic read-access to your global CRM database, meeting notes, and pipeline metrics. What would you like to know?' 
+      text: 'System connected. I can analyze data or autonomously update your CRM. What do you need?' 
     }
   ]);
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const messagesEndRef = useRef(null);
 
-  // Auto-scroll to bottom of chat
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isTyping]);
 
   if (!isOpen) return null;
+
+  // --- 2. THE EXECUTOR FUNCTION ---
+  const executeAgentAction = async (parsedData) => {
+    try {
+      if (parsedData.action === 'CREATE_DEAL') {
+        // Creates a new deal in the database
+        await addDoc(collection(db, 'clients'), parsedData.payload);
+        return `✨ Done! I have successfully created the deal for **${parsedData.payload.name}**.`;
+      } 
+      
+      if (parsedData.action === 'UPDATE_STAGE') {
+        // Updates an existing deal using its specific database ID
+        await updateDoc(doc(db, 'clients', parsedData.payload.id), { status: parsedData.payload.status });
+        return `✨ Done! The deal has been moved to **${parsedData.payload.status}**.`;
+      }
+
+      return "⚠️ I understood the command, but I don't have the execution logic for that specific action yet.";
+    } catch (error) {
+      console.error("Executor Error:", error);
+      return `⚠️ Failed to execute action: ${error.message}`;
+    }
+  };
 
   const handleSend = async (e) => {
     e.preventDefault();
@@ -36,49 +60,69 @@ export default function ChatCopilot({
 
     try {
       const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
-      const model = genAI.getGenerativeModel({ model: "gemini-3.5-flash" });
+      const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" }); // Using 1.5-flash for better JSON handling
 
-      // --- THE RAG ENGINE: COMPRESSING THE DATABASE ---
-      // We map over the real-time clients array and extract the semantic data 
-      // the AI needs to answer complex business questions.
+      // --- 3. DATABASE COMPRESSION WITH ID INJECTION ---
       const databaseSnapshot = realClients.map(c => ({
+        id: c.id, // CRITICAL: Gemini needs this to perform updates!
         Company: c.name,
         Stage: c.status,
         Value: `${c.currency || 'USD'} ${c.dealValue || 0}`,
         Owner: c.owner ? c.owner.split('@')[0] : 'Unassigned',
-        PainPoints: c.cheatSheet?.painPoints?.join(', ') || 'None',
-        RecentNotes: (c.notes || []).slice(-2).map(n => n.text).join(" | "), 
-        PendingTasks: (c.tasks || []).filter(t => !t.completed).map(t => t.text).join(', ') || 'None',
-        UpcomingMeetings: (c.meetings || []).map(m => m.text).join(', ') || 'None'
       }));
 
-      // --- THE SYSTEM PROMPT ---
+      // --- 4. THE AGENT SYSTEM PROMPT ---
       const systemPrompt = `
-        You are SalesOS Copilot, an advanced AI embedded in an enterprise CRM.
+        You are SalesOS Copilot, an autonomous AI agent embedded in an enterprise CRM.
         You have direct, real-time access to the live CRM database. 
-        Act as an expert data analyst and sales manager.
 
-        LIVE CRM DATABASE (JSON FORMAT):
+        LIVE CRM DATABASE:
         ${JSON.stringify(databaseSnapshot)}
 
-        GLOBAL PIPELINE STATS:
-        ${JSON.stringify(pipelineStats)}
-
-        USER QUESTION:
-        "${userQuery}"
+        USER PROMPT: "${userQuery}"
 
         INSTRUCTIONS:
-        1. Answer the user's question accurately using ONLY the database provided above.
-        2. If they ask about specific counts (e.g., "how many companies in discovery"), count them directly from the JSON.
-        3. If they ask about meetings, tasks, notes, or pain points, extract that specific information from the JSON.
-        4. Keep your answer concise, highly analytical, and formatted nicely. Use bullet points for lists.
-        5. Do not hallucinate data. If the answer isn't in the JSON, politely state that the data does not exist in the current pipeline.
+        1. If the user asks a general question or needs analysis, answer normally using text and bullet points.
+        2. AGENT MODE: If the user commands you to CREATE a deal or UPDATE a deal, DO NOT REPLY WITH CHAT TEXT. You must output ONLY a raw JSON object matching the exact schemas below.
+
+        JSON SCHEMA FOR CREATING A DEAL:
+        {
+          "action": "CREATE_DEAL",
+          "payload": { "name": "Company Name", "status": "Lead", "dealValue": 0 }
+        }
+
+        JSON SCHEMA FOR UPDATING A DEAL STAGE:
+        {
+          "action": "UPDATE_STAGE",
+          "payload": { "id": "Exact_Database_ID_From_Snapshot", "status": "New Stage Name" }
+        }
       `;
 
       const result = await model.generateContent(systemPrompt);
       const aiResponse = result.response.text();
 
-      setMessages(prev => [...prev, { sender: 'ai', text: aiResponse }]);
+      // --- 5. THE INTERCEPTOR ---
+      let executedMessage = null;
+      try {
+        // Scan the AI's response to see if it outputted JSON
+        const jsonMatch = aiResponse.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          const parsedAction = JSON.parse(jsonMatch[0]);
+          if (parsedAction.action) {
+            // It's a command! Run the executor instead of showing the JSON.
+            executedMessage = await executeAgentAction(parsedAction);
+          }
+        }
+      } catch (parseError) {
+        // Not valid JSON, which means it's just normal chat text. Proceed as usual.
+      }
+
+      // If the executor ran, show the success message. Otherwise, show the normal chat response.
+      setMessages(prev => [...prev, { 
+        sender: 'ai', 
+        text: executedMessage || aiResponse 
+      }]);
+
     } catch (error) {
       console.error(error);
       setMessages(prev => [...prev, { sender: 'ai', text: 'Error connecting to the neural database. Please check your API key.' }]);
@@ -97,7 +141,7 @@ export default function ChatCopilot({
             <Bot size={18} />
           </div>
           <div>
-            <h3 className="font-bold text-white text-sm">AI Copilot</h3>
+            <h3 className="font-bold text-white text-sm">AI Agent</h3>
             <div className="flex items-center gap-1.5 text-[10px] text-emerald-400 font-bold uppercase tracking-wider">
               <Database size={10} /> Live Data Sync Active
             </div>
@@ -120,7 +164,6 @@ export default function ChatCopilot({
               {msg.sender === 'ai' && (
                 <Sparkles size={12} className="text-indigo-400 mb-1" />
               )}
-              {/* Simple render to handle AI bullet points cleanly */}
               <div dangerouslySetInnerHTML={{ __html: msg.text.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '<br/>') }} />
             </div>
           </div>
@@ -129,7 +172,7 @@ export default function ChatCopilot({
           <div className="flex justify-start">
             <div className="bg-[#1C2232] border border-gray-800 p-3 rounded-xl rounded-tl-sm flex items-center gap-2">
               <Loader2 size={14} className="text-indigo-400 animate-spin" />
-              <span className="text-xs text-gray-400 font-medium">Analyzing database...</span>
+              <span className="text-xs text-gray-400 font-medium">Processing command...</span>
             </div>
           </div>
         )}
@@ -143,7 +186,7 @@ export default function ChatCopilot({
             type="text" 
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask about deals, statuses, meetings..." 
+            placeholder="Ask a question or command an update..." 
             className="w-full bg-[#1C2232] border border-gray-700 rounded-xl pl-4 pr-12 py-3 text-sm text-white focus:outline-none focus:border-indigo-500 transition-colors shadow-inner"
             disabled={isTyping}
           />
