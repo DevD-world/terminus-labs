@@ -72,6 +72,7 @@ export default function ChatCopilot({
       }));
 
       // --- 4. THE AGENT SYSTEM PROMPT ---
+      // --- 4. THE AGENT SYSTEM PROMPT ---
       const systemPrompt = `
         You are SalesOS Copilot, an autonomous AI agent embedded in an enterprise CRM.
         You have direct, real-time access to the live CRM database. 
@@ -84,11 +85,20 @@ export default function ChatCopilot({
         INSTRUCTIONS:
         1. If the user asks a general question or needs analysis, answer normally using text and bullet points.
         2. AGENT MODE: If the user commands you to CREATE a deal or UPDATE a deal, DO NOT REPLY WITH CHAT TEXT. You must output ONLY a raw JSON object matching the exact schemas below.
+        3. When creating a deal, use your general knowledge of the requested company to generate a highly professional AI strategy brief and 2-3 likely pain points.
 
         JSON SCHEMA FOR CREATING A DEAL:
         {
           "action": "CREATE_DEAL",
-          "payload": { "name": "Company Name", "status": "Lead", "dealValue": 0 }
+          "payload": { 
+            "name": "Company Name", 
+            "status": "Discovery Phase", 
+            "dealValue": 100000,
+            "cheatSheet": {
+              "aiBrief": "A 2-sentence strategic analysis of the company's business model and why they need our services.",
+              "painPoints": ["Potential operational bottleneck", "Scaling challenge", "Cost inefficiency"]
+            }
+          }
         }
 
         JSON SCHEMA FOR UPDATING A DEAL STAGE:
