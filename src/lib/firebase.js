@@ -21,3 +21,8 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app);
 export const auth = getAuth(app);
 export const storage = getStorage(app);
+
+// --- 2. THE SECONDARY APP (Creates employees silently) ---
+// By giving it a name ("SecondaryApp"), Firebase treats it separately
+const secondaryApp = initializeApp(firebaseConfig, "SecondaryApp");
+export const secondaryAuth = getAuth(secondaryApp);

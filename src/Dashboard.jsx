@@ -145,20 +145,17 @@ export default function SalesOS() {
     const tempPassword = Math.random().toString(36).slice(-6).toUpperCase() + "@Trmns!";
 
     try {
-      // 1. Create the Auth Account using the explicit config
-      const secondaryApp = initializeApp(firebaseConfig, `SecondaryApp_${Date.now()}`);
-      const secondaryAuth = getAuth(secondaryApp);
+      // 1. Create Auth Account using the clean secondary instance from lib/firebase.js
+      const userCredential = await createUserWithEmailAndPassword(secondaryAuth, notif.suggestedEmail, tempPassword);
       
-      try {
-        await createUserWithEmailAndPassword(secondaryAuth, notif.suggestedEmail, tempPassword);
-      } catch (authError) {
-        console.error("Auth creation failed:", authError);
-        if (authError.code !== 'auth/email-already-in-use') throw authError;
-      }
+      // 2. CRITICAL FIX: Grab the unique Firebase UID generated for this user
+      const newUserId = userCredential.user.uid;
+
+      // 3. Immediately sign out of the secondary instance to prevent admin conflicts
       await secondaryAuth.signOut(); 
 
-      // 2. Create the Employee Database Record
-      await setDoc(doc(db, 'employees', notif.suggestedEmail), {
+      // 4. Create the Employee Database Record USING THE UID (Not the email)
+      await setDoc(doc(db, 'employees', newUserId), {
         email: notif.suggestedEmail,
         personalEmail: notif.personalEmail,
         name: notif.employeeName,
@@ -167,7 +164,7 @@ export default function SalesOS() {
         onboardedAt: new Date().toISOString()
       });
 
-      // 3. Update the notification status
+      // 5. Update the notification status
       await updateDoc(doc(db, 'hr_notifications', notif.id), {
         status: 'approved_and_provisioned',
         tempPassword: tempPassword
@@ -179,7 +176,7 @@ export default function SalesOS() {
       console.error("Provisioning failed:", error);
       alert(`Error provisioning account: ${error.message}`);
     }
-  };
+};
 
   const [prepData, setPrepData] = useState(null);
   const [isPrepping, setIsPrepping] = useState(false);
