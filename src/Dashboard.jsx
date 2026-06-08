@@ -5,7 +5,7 @@ import {
   AlertTriangle, BellRing, Briefcase, CheckCircle2, AlertCircle, Bot, Sunrise, X,
   List, LayoutGrid, ShieldAlert, ShieldCheck, UserPlus, UserX,
   DollarSign, IndianRupee, TrendingUp, PieChart,
-  Building2, MapPin, Loader2, Mic, Video, Clock, Plus, BookOpen, User
+  Building2, MapPin, Loader2, Mic, Video, Clock, Plus, BookOpen, User, Settings, Globe, Monitor
 } from 'lucide-react';
 import { collection, onSnapshot, query, addDoc, serverTimestamp, doc, deleteDoc, updateDoc, arrayUnion, setDoc } from 'firebase/firestore';
 import { GoogleGenerativeAI } from '@google/generative-ai';
