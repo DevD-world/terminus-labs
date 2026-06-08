@@ -59,7 +59,8 @@ export default function SalesOS() {
   const audioChunksRef = useRef([]);
   
   // This checks if the user has top-level clearance
-  const isTopLevelAdmin = ['admin', 'founder', 'co-founder'].includes(currentUserRole);
+  // Replace your current isTopLevelAdmin line with this:
+  const isTopLevelAdmin = currentUserRole === 'admin' || currentUserRole === 'founder' || currentUserRole === 'co-founder';
 
   // --- GLOBAL MEETING HUB STATES ---
   const [isMeetingModalOpen, setIsMeetingModalOpen] = useState(false);
@@ -156,7 +157,7 @@ export default function SalesOS() {
     if (authStatus !== 'approved' || !auth.currentUser || !currentUserRole) return;
 
     // Determine security clearance using the existing firewall role
-    const isTopLevelAdmin = ['admin', 'founder', 'co-founder'].includes(currentUserRole);
+    const isTopLevelAdmin = currentUserRole === 'admin' || currentUserRole === 'founder' || currentUserRole === 'co-founder';
 
     // 1. DYNAMIC SECURITY QUERY
     let q;
@@ -774,7 +775,8 @@ export default function SalesOS() {
     <span>Global Dashboard</span>
   </button>
 )}
-
+{/* DELETE THIS ONCE IT WORKS - IT SHOWS YOU EXACTLY WHAT REACT THINKS */}
+<div className="text-[10px] text-red-500 font-bold px-4">DEBUG ROLE: {currentUserRole} | IS ADMIN: {isTopLevelAdmin ? 'YES' : 'NO'}</div>
 {/* EVERYONE GETS ACCESS TO MY DESK */}
 <button 
   onClick={() => setActiveView('my_desk')}
@@ -898,64 +900,98 @@ export default function SalesOS() {
                 </div>
               </div>
 
-              <div className="flex flex-col gap-6 h-[600px]">
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
   
-             {/* 👇 SECURITY WRAP: HIDES ENTIRE FORM FROM STANDARD REPS 👇 */}
-             {isTopLevelAdmin && (
-               <div className="bg-gradient-to-br from-indigo-900/40 to-purple-900/40 rounded-xl border border-indigo-500/30 p-5 shrink-0">
-                 <h3 className="font-bold text-white mb-1 flex items-center gap-2">
-                   New Enriched Prospect <Sparkles size={14} className="text-indigo-400"/>
-                 </h3>
-                 <p className="text-xs text-indigo-300 mb-3">AI will auto-fetch HQ, Industry, and Logo.</p>
-                 
-                 <form onSubmit={handleAddClient} className="flex flex-col gap-3">
-                   <input type="text" value={newClientName} onChange={(e) => setNewClientName(e.target.value)} placeholder="Company name..." className="w-full bg-[#0B0F19]/50 border border-indigo-500/30 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-400" disabled={isAdding} />
-                   
-                   <div className="flex gap-2">
-                     <select value={newCurrency} onChange={(e) => setNewCurrency(e.target.value)} className="bg-[#0B0F19]/50 border border-indigo-500/30 rounded-lg px-2 py-2 text-sm text-white focus:outline-none cursor-pointer">
-                       <option value="USD">USD $</option>
-                       <option value="INR">INR ₹</option>
-                     </select>
-                     <input type="number" value={newDealValue} onChange={(e) => setNewDealValue(e.target.value)} placeholder="Deal Value..." className="flex-1 bg-[#0B0F19]/50 border border-indigo-500/30 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-400" disabled={isAdding} />
-                   </div>
-           
-                   <button 
-                     type="submit"
-                     disabled={isAdding}
-                     className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg font-medium transition-colors"
-                   >
-                     {isAdding ? 'Enriching...' : '+ New Deal'}
-                   </button>
-                 </form>
-               </div>
-             )}
-             {/* 👆 END SECURITY WRAP 👆 */}
-  
-           {/* AGENDA CALENDAR (EVERYONE SEES THIS) */}
-           <div className="bg-[#111522] rounded-xl border border-gray-800 flex flex-col flex-1 overflow-hidden">
-             <div className="p-5 border-b border-gray-800">
-               <div className="flex items-center gap-2 text-purple-400">
-                 <Calendar size={18}/> <h3 className="font-bold text-white">My Agenda</h3>
-               </div>
-             </div>
-             
-             <div className="flex-1 overflow-y-auto p-5 custom-scrollbar">
-               {myUpcomingMeetings.length === 0 ? (
-                 <p className="text-sm text-gray-500 text-center mt-4">No upcoming meetings.</p>
-               ) : (
-                 <div className="space-y-3">
-                   {myUpcomingMeetings.map((m, i) => (
-                     <div key={i} onClick={() => openWorkspace(m.clientId)} className="p-3 bg-[#1C2232] rounded-lg border border-gray-800/60 border-l-2 border-l-purple-500 cursor-pointer hover:bg-white/5 transition-colors">
-                       <span className="text-xs font-bold text-purple-400">{m.clientName}</span>
-                       <p className="text-sm text-gray-200 mt-1">{m.text}</p>
-                       <span className="text-[10px] text-gray-500 mt-2 block">{new Date(m.date).toLocaleDateString()}</span>
-                     </div>
-                   ))}
-                 </div>
-               )}
-             </div>
-           </div>
-         </div>
+  {/* LEFT COLUMN: MY OPEN TASKS (EVERYONE SEES THIS) */}
+  <div className="xl:col-span-2 bg-[#111522] rounded-xl border border-gray-800 flex flex-col h-[600px]">
+    <div className="p-5 border-b border-gray-800 flex items-center justify-between">
+      <div className="flex items-center gap-2 text-emerald-400">
+        <ListTodo size={18}/> <h3 className="font-bold text-white">My Open Tasks</h3>
+      </div>
+      <span className="px-2 py-1 bg-gray-800 rounded text-xs text-gray-300 font-medium">{myMasterTasks.length} pending</span>
+    </div>
+    <div className="flex-1 overflow-y-auto p-5 custom-scrollbar">
+      {myMasterTasks.length === 0 ? (
+        <div className="flex flex-col items-center justify-center h-full text-gray-500 gap-2">
+          <CheckCircle2 size={32} className="opacity-20"/>
+          <p>All caught up! No pending tasks.</p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {myMasterTasks.map(task => (
+            <div key={task.id} className="flex items-start gap-3 p-3 bg-[#1C2232] border border-gray-800/60 rounded-lg group">
+              <button onClick={() => handleGlobalTaskComplete(task.clientId, task.id, task.allClientTasks)} className="mt-0.5 text-gray-500 hover:text-emerald-400 transition-colors">
+                <CheckCircle2 size={18}/>
+              </button>
+              <div className="flex-1">
+                <p className="text-sm text-gray-200 mb-1">{task.text}</p>
+                <button onClick={() => openWorkspace(task.clientId)} className="text-[10px] uppercase tracking-wider font-bold text-indigo-400 hover:text-indigo-300">
+                  {task.clientName}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  </div>
+
+  {/* RIGHT COLUMN: CREATION FORM & AGENDA */}
+  <div className="flex flex-col gap-6 h-[600px]">
+    
+    {/* 👇 STRICT SECURITY WRAP: ONLY ADMINS SEE THIS 👇 */}
+    {isTopLevelAdmin && (
+      <div className="bg-gradient-to-br from-indigo-900/40 to-purple-900/40 rounded-xl border border-indigo-500/30 p-5 shrink-0">
+        <h3 className="font-bold text-white mb-1 flex items-center gap-2">
+          New Enriched Prospect <Sparkles size={14} className="text-indigo-400"/>
+        </h3>
+        <p className="text-xs text-indigo-300 mb-3">AI will auto-fetch HQ, Industry, and Logo.</p>
+        
+        <form onSubmit={handleAddClient} className="flex flex-col gap-3">
+          <input type="text" value={newClientName} onChange={(e) => setNewClientName(e.target.value)} placeholder="Company name..." className="w-full bg-[#0B0F19]/50 border border-indigo-500/30 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-400" disabled={isAdding} />
+          
+          <div className="flex gap-2">
+            <select value={newCurrency} onChange={(e) => setNewCurrency(e.target.value)} className="bg-[#0B0F19]/50 border border-indigo-500/30 rounded-lg px-2 py-2 text-sm text-white focus:outline-none cursor-pointer">
+              <option value="USD">USD $</option>
+              <option value="INR">INR ₹</option>
+            </select>
+            <input type="number" value={newDealValue} onChange={(e) => setNewDealValue(e.target.value)} placeholder="Deal Value..." className="flex-1 bg-[#0B0F19]/50 border border-indigo-500/30 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-400" disabled={isAdding} />
+          </div>
+
+          <button type="submit" disabled={isAdding} className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg font-medium transition-colors">
+            {isAdding ? 'Enriching...' : '+ New Deal'}
+          </button>
+        </form>
+      </div>
+    )}
+    {/* 👆 END SECURITY WRAP 👆 */}
+    
+    {/* MY AGENDA (EVERYONE SEES THIS) */}
+    <div className="bg-[#111522] rounded-xl border border-gray-800 flex flex-col flex-1 overflow-hidden">
+      <div className="p-5 border-b border-gray-800">
+        <div className="flex items-center gap-2 text-purple-400">
+          <Calendar size={18}/> <h3 className="font-bold text-white">My Agenda</h3>
+        </div>
+      </div>
+      <div className="flex-1 overflow-y-auto p-5 custom-scrollbar">
+        {myUpcomingMeetings.length === 0 ? (
+          <p className="text-sm text-gray-500 text-center mt-4">No upcoming meetings.</p>
+        ) : (
+          <div className="space-y-3">
+            {myUpcomingMeetings.map((m, i) => (
+              <div key={i} onClick={() => openWorkspace(m.clientId)} className="p-3 bg-[#1C2232] rounded-lg border border-gray-800/60 border-l-2 border-l-purple-500 cursor-pointer hover:bg-white/5 transition-colors">
+                <span className="text-xs font-bold text-purple-400">{m.clientName}</span>
+                <p className="text-sm text-gray-200 mt-1">{m.text}</p>
+                <span className="text-[10px] text-gray-500 mt-2 block">{new Date(m.date).toLocaleDateString()}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+
+  </div>
+</div>
             </div>
           </div>
         )}
