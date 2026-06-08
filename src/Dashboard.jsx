@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { collection, onSnapshot, query, addDoc, serverTimestamp, doc, deleteDoc, updateDoc, arrayUnion, setDoc, where } from 'firebase/firestore';
 import { GoogleGenerativeAI } from '@google/generative-ai';
-import { db, auth } from './lib/firebase';
+import { db, auth, secondaryAuth } from './lib/firebase';
 import { initializeApp } from 'firebase/app';
 import { signOut, getAuth, createUserWithEmailAndPassword } from 'firebase/auth';
 import { useStore } from './store';
