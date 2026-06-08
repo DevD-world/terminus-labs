@@ -112,8 +112,12 @@ export default function SalesOS() {
           setAuthStatus('approved');
           setCurrentUserRole(docSnap.data().role || 'rep');
         } else {
-          // FORCE SIGN OUT IF USER IS NOT IN HR DATABASE OR NOT ACTIVE
-          signOut(auth); 
+          // 🛑 TEMPORARY DEBUGGER: Prints exactly why they were kicked to the console
+          console.error("FIREWALL FAILED FOR:", safeEmail);
+          console.error("Does document exist?", docSnap.exists());
+          if (docSnap.exists()) console.error("User Status:", docSnap.data().status);
+          
+          // signOut(auth); <--- Comment this out temporarily!
           setAuthStatus('denied');
         }
       });
@@ -198,6 +202,9 @@ export default function SalesOS() {
       // 3. Immediately sign out of the secondary instance to prevent admin conflicts
       await secondaryAuth.signOut(); 
       const safeNewEmail = notif.suggestedEmail.toLowerCase();
+
+      // 🛑 THE SANITY CHECK DEBUGGER
+      console.log("🚀 FIREBASE BOUND: The ID we are sending is:", safeNewEmail);
 
       // 4. Create the Employee Database Record USING THE UID (Not the email)
       await setDoc(doc(db, 'employees', safeNewEmail), {
