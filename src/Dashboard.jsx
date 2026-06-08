@@ -51,6 +51,8 @@ export default function SalesOS() {
   const [isProcessingVoice, setIsProcessingVoice] = useState(false);
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
+  // This checks if the user has top-level clearance
+  const isTopLevelAdmin = ['admin', 'founder', 'co-founder'].includes(userProfile?.role);
 
   // --- GLOBAL MEETING HUB STATES ---
   const [isMeetingModalOpen, setIsMeetingModalOpen] = useState(false);
@@ -699,12 +701,29 @@ export default function SalesOS() {
             </div>
 
             <div className="px-4 space-y-1 mb-6 shrink-0">
-              <button onClick={() => setActiveView('my_desk')} className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium transition-all ${activeView === 'my_desk' ? 'bg-indigo-600 text-white shadow-md' : 'text-gray-400 hover:bg-white/5 hover:text-gray-200'}`}>
-                <Briefcase size={18}/> My Desk
-              </button>
-              <button onClick={() => setActiveView('global')} className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium transition-all ${activeView === 'global' ? 'bg-indigo-600 text-white shadow-md' : 'text-gray-400 hover:bg-white/5 hover:text-gray-200'}`}>
-                <LayoutDashboard size={18}/> Global Overview
-              </button>
+              {/* ONLY RENDER IF TOP LEVEL ADMIN */}
+{isTopLevelAdmin && (
+  <button 
+    onClick={() => setActiveView('global')}
+    className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
+      activeView === 'global' ? 'bg-[#8B5CF6] text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+    }`}
+  >
+    <Globe size={20} />
+    <span>Global Dashboard</span>
+  </button>
+)}
+
+{/* EVERYONE GETS ACCESS TO MY DESK */}
+<button 
+  onClick={() => setActiveView('my-desk')}
+  className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
+    activeView === 'my-desk' ? 'bg-[#8B5CF6] text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+  }`}
+>
+  <Monitor size={20} />
+  <span>My Desk</span>
+</button>
               {/* NEW MEETING HUB BUTTON */}
               <button onClick={() => setActiveView('meetings')} className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium transition-all ${activeView === 'meetings' ? 'bg-indigo-600 text-white shadow-md' : 'text-gray-400 hover:bg-white/5 hover:text-gray-200'}`}>
                 <Video size={18}/> Meeting Hub
@@ -836,9 +855,14 @@ export default function SalesOS() {
                       <input type="number" value={newDealValue} onChange={(e) => setNewDealValue(e.target.value)} placeholder="Deal Value..." className="flex-1 bg-[#0B0F19]/50 border border-indigo-500/30 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-400" disabled={isAdding} />
                     </div>
 
-                    <button type="submit" disabled={isAdding || !newClientName.trim()} className="w-full bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-2 rounded-lg transition-colors font-medium flex items-center justify-center gap-2 mt-1">
-                      {isAdding ? <><Loader2 size={16} className="animate-spin" /> Scraping Data...</> : <><TrendingUp size={16} /> Create Deal</>}
-                    </button>
+                    {isTopLevelAdmin && (
+  <button 
+    onClick={() => setIsCreateModalOpen(true)}
+    className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg font-medium"
+  >
+    + New Deal
+  </button>
+)}
                   </form>
                 </div>
                 
@@ -1269,6 +1293,7 @@ export default function SalesOS() {
         allMeetings={allMeetings}
         hrNotifications={hrNotifications}
         pipelineStats={pipelineStats}
+        userRole={userProfile?.role || 'employee'}
       />
     </div>
   );

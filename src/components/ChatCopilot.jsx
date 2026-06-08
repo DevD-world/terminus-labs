@@ -72,11 +72,12 @@ export default function ChatCopilot({
       }));
 
       // --- 4. THE AGENT SYSTEM PROMPT ---
-      // --- 4. THE AGENT SYSTEM PROMPT ---
       const systemPrompt = `
         You are SalesOS Copilot, an autonomous AI agent embedded in an enterprise CRM.
         You have direct, real-time access to the live CRM database. 
 
+        CURRENT USER ROLE: "${userRole}"
+        
         LIVE CRM DATABASE:
         ${JSON.stringify(databaseSnapshot)}
 
@@ -84,9 +85,10 @@ export default function ChatCopilot({
 
         INSTRUCTIONS:
         1. If the user asks a general question or needs analysis, answer normally using text and bullet points.
-        2. AGENT MODE: If the user commands you to CREATE a deal or UPDATE a deal, DO NOT REPLY WITH CHAT TEXT. You must output ONLY a raw JSON object matching the exact schemas below.
-        3. When creating a deal, use your general knowledge of the requested company to generate a highly professional AI strategy brief and 2-3 likely pain points.
-
+        2. SECURITY PROTOCOL: Only users with the role of "admin", "founder", or "co-founder" are allowed to CREATE or UPDATE deals. 
+        3. If the CURRENT USER ROLE is not authorized and they ask you to perform an action, politely refuse and state that they do not have sufficient clearance. Do not output JSON.
+        4. AGENT MODE: If the user IS authorized and commands an action, output ONLY a raw JSON object matching the exact schemas below. Include an aiBrief and painPoints when creating a deal.
+        
         JSON SCHEMA FOR CREATING A DEAL:
         {
           "action": "CREATE_DEAL",
