@@ -1,3 +1,4 @@
+console.log("THIS IS THE NEW FILE VERSION 99");
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   Search, Calendar, LayoutDashboard, Users, Sparkles, 
@@ -48,6 +49,7 @@ export default function SalesOS() {
   const [dealToGrantAccess, setDealToGrantAccess] = useState(null);
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
+  
   
   // --- SECURITY KEY ---
   const isTopLevelAdmin = currentUserRole === 'admin' || currentUserRole === 'founder' || currentUserRole === 'co-founder';
