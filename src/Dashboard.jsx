@@ -46,11 +46,13 @@ export default function SalesOS() {
   const [newDealValue, setNewDealValue] = useState('');
   const [newCurrency, setNewCurrency] = useState('USD');
   const [isAdding, setIsAdding] = useState(false);
+  const [userProfile, setUserProfile] = useState(null);
   // --- VOICE ASSISTANT STATES ---
   const [isRecording, setIsRecording] = useState(false);
   const [isProcessingVoice, setIsProcessingVoice] = useState(false);
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
+  
   // This checks if the user has top-level clearance
   const isTopLevelAdmin = ['admin', 'founder', 'co-founder'].includes(userProfile?.role);
 
@@ -124,6 +126,19 @@ export default function SalesOS() {
       return () => unsub();
     }
   }, [currentUserRole]);
+
+  useEffect(() => {
+    if (!auth.currentUser) return;
+    
+    // Listen to their specific document in the employees collection using their real UID
+    const unsubscribe = onSnapshot(doc(db, 'employees', auth.currentUser.uid), (docSnap) => {
+      if (docSnap.exists()) {
+        setUserProfile(docSnap.data());
+      }
+    });
+    
+    return () => unsubscribe();
+  }, []);
 
   // --- CRM DATA LISTENER ---
   useEffect(() => {
