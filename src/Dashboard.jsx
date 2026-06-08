@@ -15,7 +15,7 @@ import { signOut, getAuth, createUserWithEmailAndPassword } from 'firebase/auth'
 import { useStore } from './store';
 import ChatCopilot from './components/ChatCopilot';
 import ClientWorkspace from './components/ClientWorkspace'; 
-import ProfileSettings from './components/ProfileSettings'; // Adjust path if needed
+import ProfileSettings from './components/ProfileSettings';
 import GrantAccessModal from './components/GrantAccessModal';
 
 const firebaseConfig = {
@@ -49,6 +49,7 @@ export default function SalesOS() {
   const [newCurrency, setNewCurrency] = useState('USD');
   const [isAdding, setIsAdding] = useState(false);
   const [userProfile, setUserProfile] = useState(null);
+  
   // --- VOICE ASSISTANT STATES ---
   const [isRecording, setIsRecording] = useState(false);
   const [isProcessingVoice, setIsProcessingVoice] = useState(false);
@@ -58,8 +59,7 @@ export default function SalesOS() {
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
   
-  // This checks if the user has top-level clearance
-  // Replace your current isTopLevelAdmin line with this:
+  // --- SECURITY KEY ---
   const isTopLevelAdmin = currentUserRole === 'admin' || currentUserRole === 'founder' || currentUserRole === 'co-founder';
 
   // --- GLOBAL MEETING HUB STATES ---
@@ -94,7 +94,6 @@ export default function SalesOS() {
   useEffect(() => {
     if (!currentUserEmail) return;
 
-    // FIX: Force email to lowercase so Firestore finds the exact document, even if they type capital letters
     const safeEmail = currentUserEmail.toLowerCase();
 
     if (safeEmail === 'devansh@terminuslabs.com' || safeEmail === 'devanshd8960@gmail.com') {
@@ -113,18 +112,18 @@ export default function SalesOS() {
           setAuthStatus('approved');
           setCurrentUserRole(docSnap.data().role || 'rep');
         } else {
-          // 🛑 TEMPORARY DEBUGGER: Prints exactly why they were kicked to the console
           console.error("FIREWALL FAILED FOR:", safeEmail);
           console.error("Does document exist?", docSnap.exists());
           if (docSnap.exists()) console.error("User Status:", docSnap.data().status);
           
-          // signOut(auth); <--- Comment this out temporarily!
+          signOut(auth);
           setAuthStatus('denied');
         }
       });
       return () => unsub();
     }
   }, [currentUserEmail]);
+
   // --- 2. HR WEBHOOK LISTENER (Admin Only) ---
   useEffect(() => {
     if (currentUserRole === 'admin') {
@@ -139,45 +138,34 @@ export default function SalesOS() {
 
   useEffect(() => {
     if (!auth.currentUser) return;
-    
-    // Listen to their specific document in the employees collection using their real UID
     const unsubscribe = onSnapshot(doc(db, 'employees', auth.currentUser.uid), (docSnap) => {
       if (docSnap.exists()) {
         setUserProfile(docSnap.data());
       }
     });
-    
     return () => unsubscribe();
   }, []);
 
   // --- CRM DATA LISTENER ---
-  // --- CRM DATA LISTENER ---
   useEffect(() => {
-    // Wait until auth is approved and the user role has been determined
     if (authStatus !== 'approved' || !auth.currentUser || !currentUserRole) return;
 
-    // Determine security clearance using the existing firewall role
     const isTopLevelAdmin = currentUserRole === 'admin' || currentUserRole === 'founder' || currentUserRole === 'co-founder';
 
-    // 1. DYNAMIC SECURITY QUERY
     let q;
     if (isTopLevelAdmin) {
-      // Top-level admins fetch the entire company pipeline
       q = query(collection(db, 'clients'));
     } else {
-      // Standard employees ONLY fetch deals they are explicitly assigned to
       q = query(
         collection(db, 'clients'), 
         where('assignedEmployees', 'array-contains', auth.currentUser.email)
       );
     }
 
-    // 2. REAL-TIME LISTENER
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const clientsData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setRealClients(clientsData);
       
-      // Auto-update the selected client if they have it open
       if (selectedClient) {
         const updatedSelected = clientsData.find(c => c.id === selectedClient.id);
         if (updatedSelected) setSelectedClient(updatedSelected);
@@ -194,20 +182,12 @@ export default function SalesOS() {
     const tempPassword = Math.random().toString(36).slice(-6).toUpperCase() + "@Trmns!";
 
     try {
-      // 1. Create Auth Account using the clean secondary instance from lib/firebase.js
       const userCredential = await createUserWithEmailAndPassword(secondaryAuth, notif.suggestedEmail, tempPassword);
-      
-      // 2. CRITICAL FIX: Grab the unique Firebase UID generated for this user
-      
-
-      // 3. Immediately sign out of the secondary instance to prevent admin conflicts
       await secondaryAuth.signOut(); 
       const safeNewEmail = notif.suggestedEmail.toLowerCase();
 
-      // 🛑 THE SANITY CHECK DEBUGGER
       alert("STOP! I am about to save this ID to Firebase: " + safeNewEmail);
 
-      // 4. Create the Employee Database Record USING THE UID (Not the email)
       await setDoc(doc(db, 'employees', safeNewEmail), {
         email: safeNewEmail,
         personalEmail: notif.personalEmail,
@@ -217,7 +197,6 @@ export default function SalesOS() {
         onboardedAt: new Date().toISOString()
       });
 
-      // 5. Update the notification status
       await updateDoc(doc(db, 'hr_notifications', notif.id), {
         status: 'approved_and_provisioned',
         tempPassword: tempPassword
@@ -229,7 +208,7 @@ export default function SalesOS() {
       console.error("Provisioning failed:", error);
       alert(`Error provisioning account: ${error.message}`);
     }
-};
+  };
 
   const [prepData, setPrepData] = useState(null);
   const [isPrepping, setIsPrepping] = useState(false);
@@ -256,14 +235,13 @@ export default function SalesOS() {
       setPrepData({ client, text: result.response.text() });
     } catch (err) {
       console.error("API Error:", err);
-      // This checks for the 429 quota error specifically
       if (err.message.includes("429")) {
         alert("Quota Exceeded: You've hit your daily limit for AI requests (20/day). Please wait 24 hours or upgrade your billing plan.");
       } else {
         alert("Something went wrong. Please check your API key or connection.");
       }
     } finally {
-      setIsPrepping(false); // ALWAYS reset loading state
+      setIsPrepping(false);
     }
   };
 
@@ -512,7 +490,7 @@ export default function SalesOS() {
 
         mediaRecorderRef.current.onstop = async () => {
           const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-          stream.getTracks().forEach(track => track.stop()); // Turn off mic light
+          stream.getTracks().forEach(track => track.stop());
           await processVoiceCommand(audioBlob);
         };
 
@@ -568,7 +546,6 @@ export default function SalesOS() {
       return alert("AI could not identify which client you were referring to.");
     }
 
-    // Fuzzy search to find the right client in your database
     const targetClient = realClients.find(c => 
       c.name.toLowerCase().includes(actionData.targetClientName.toLowerCase()) || 
       actionData.targetClientName.toLowerCase().includes(c.name.toLowerCase())
@@ -579,7 +556,6 @@ export default function SalesOS() {
       return alert(`AI heard "${actionData.targetClientName}", but couldn't find them in your pipeline.`);
     }
 
-    // Prepare Firestore Updates
     const updates = { 
       activities: arrayUnion({ action: `🎤 Voice Command Processed by ${currentUserEmail.split('@')[0]}`, timestamp: new Date().toISOString() }) 
     };
@@ -616,7 +592,6 @@ export default function SalesOS() {
 
   return (
     <div className="flex h-screen bg-[#0B0F19] text-gray-200 font-sans overflow-hidden relative">
-      
       
       {/* DAILY BRIEFING */}
       {showBriefing && (
@@ -677,7 +652,6 @@ export default function SalesOS() {
       {prepData && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[#0B0F19]/90 backdrop-blur-sm">
           <div className="w-full max-w-lg bg-[#111522] border border-indigo-500/30 shadow-2xl rounded-2xl flex flex-col max-h-[80vh]">
-            {/* Modal Header */}
             <div className="px-6 py-4 border-b border-gray-800 flex justify-between items-center bg-[#161B2C]/50 rounded-t-2xl">
               <h3 className="text-white font-bold text-lg flex items-center gap-2">
                 <BookOpen className="text-indigo-400" size={18}/> {prepData.client.name} Briefing
@@ -685,7 +659,6 @@ export default function SalesOS() {
               <button onClick={() => setPrepData(null)} className="text-gray-400 hover:text-white"><X size={20}/></button>
             </div>
             
-            {/* Modal Content - High Readability */}
             <div className="p-6 overflow-y-auto custom-scrollbar text-gray-300 text-[15px] leading-relaxed space-y-4">
               <div className="prose prose-invert max-w-none">
                 {prepData.text.split('\n').map((line, i) => (
@@ -696,7 +669,6 @@ export default function SalesOS() {
               </div>
             </div>
 
-            {/* Modal Actions */}
             <div className="p-4 border-t border-gray-800 flex gap-3">
               <button 
                 onClick={() => { navigator.clipboard.writeText(prepData.text); alert('Copied to clipboard!'); }}
@@ -741,7 +713,8 @@ export default function SalesOS() {
           </div>
         </div>
       )}
-      {/* 👇 1. PASTE THE NEW GRANT ACCESS MODAL RIGHT HERE 👇 */}
+      
+      {/* GRANT ACCESS MODAL */}
       {isGrantModalOpen && dealToGrantAccess && (
         <GrantAccessModal 
           dealId={dealToGrantAccess.id}
@@ -763,31 +736,28 @@ export default function SalesOS() {
             </div>
 
             <div className="px-4 space-y-1 mb-6 shrink-0">
-              {/* ONLY RENDER IF TOP LEVEL ADMIN */}
-{isTopLevelAdmin && (
-  <button 
-    onClick={() => setActiveView('global')}
-    className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
-      activeView === 'global' ? 'bg-[#8B5CF6] text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-    }`}
-  >
-    <Globe size={20} />
-    <span>Global Dashboard</span>
-  </button>
-)}
-{/* DELETE THIS ONCE IT WORKS - IT SHOWS YOU EXACTLY WHAT REACT THINKS */}
-<div className="text-[10px] text-red-500 font-bold px-4">DEBUG ROLE: {currentUserRole} | IS ADMIN: {isTopLevelAdmin ? 'YES' : 'NO'}</div>
-{/* EVERYONE GETS ACCESS TO MY DESK */}
-<button 
-  onClick={() => setActiveView('my_desk')}
-  className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
-    activeView === 'my-desk' ? 'bg-[#8B5CF6] text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-  }`}
->
-  <Monitor size={20} />
-  <span>My Desk</span>
-</button>
-              {/* NEW MEETING HUB BUTTON */}
+              {isTopLevelAdmin ? (
+                <button 
+                  onClick={() => setActiveView('global')}
+                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
+                    activeView === 'global' ? 'bg-[#8B5CF6] text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <Globe size={20} />
+                  <span>Global Dashboard</span>
+                </button>
+              ) : null}
+
+              <button 
+                onClick={() => setActiveView('my_desk')}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
+                  activeView === 'my_desk' ? 'bg-[#8B5CF6] text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <Monitor size={20} />
+                <span>My Desk</span>
+              </button>
+              
               <button onClick={() => setActiveView('meetings')} className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium transition-all ${activeView === 'meetings' ? 'bg-indigo-600 text-white shadow-md' : 'text-gray-400 hover:bg-white/5 hover:text-gray-200'}`}>
                 <Video size={18}/> Meeting Hub
               </button>
@@ -828,14 +798,13 @@ export default function SalesOS() {
           <div className="p-4 border-t border-gray-800 shrink-0 bg-[#161B2C]">
             <div className="flex items-center gap-3 p-2 rounded-lg group">
               <button 
-  onClick={() => setActiveView('profile')}
-  className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
-    activeView === 'profile' ? 'bg-[#8B5CF6] text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-  }`}
->
-  <User size={20} />
-  <span>Profile</span>
-</button>
+                onClick={() => setActiveView('profile')}
+                className={`flex items-center gap-2 px-2 py-1.5 rounded-lg transition-colors ${
+                  activeView === 'profile' ? 'bg-[#8B5CF6] text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <User size={18} />
+              </button>
               <div className="w-8 h-8 rounded-full bg-indigo-500 flex items-center justify-center text-white font-bold text-sm shrink-0">{currentUserEmail.charAt(0).toUpperCase()}</div>
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium text-white truncate">{currentUserEmail.split('@')[0]}</p>
@@ -867,6 +836,8 @@ export default function SalesOS() {
             )}
 
             <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+  
+              {/* LEFT COLUMN: MY OPEN TASKS (EVERYONE SEES THIS) */}
               <div className="xl:col-span-2 bg-[#111522] rounded-xl border border-gray-800 flex flex-col h-[600px]">
                 <div className="p-5 border-b border-gray-800 flex items-center justify-between">
                   <div className="flex items-center gap-2 text-emerald-400">
@@ -900,98 +871,61 @@ export default function SalesOS() {
                 </div>
               </div>
 
-            <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-  
-  {/* LEFT COLUMN: MY OPEN TASKS (EVERYONE SEES THIS) */}
-  <div className="xl:col-span-2 bg-[#111522] rounded-xl border border-gray-800 flex flex-col h-[600px]">
-    <div className="p-5 border-b border-gray-800 flex items-center justify-between">
-      <div className="flex items-center gap-2 text-emerald-400">
-        <ListTodo size={18}/> <h3 className="font-bold text-white">My Open Tasks</h3>
-      </div>
-      <span className="px-2 py-1 bg-gray-800 rounded text-xs text-gray-300 font-medium">{myMasterTasks.length} pending</span>
-    </div>
-    <div className="flex-1 overflow-y-auto p-5 custom-scrollbar">
-      {myMasterTasks.length === 0 ? (
-        <div className="flex flex-col items-center justify-center h-full text-gray-500 gap-2">
-          <CheckCircle2 size={32} className="opacity-20"/>
-          <p>All caught up! No pending tasks.</p>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {myMasterTasks.map(task => (
-            <div key={task.id} className="flex items-start gap-3 p-3 bg-[#1C2232] border border-gray-800/60 rounded-lg group">
-              <button onClick={() => handleGlobalTaskComplete(task.clientId, task.id, task.allClientTasks)} className="mt-0.5 text-gray-500 hover:text-emerald-400 transition-colors">
-                <CheckCircle2 size={18}/>
-              </button>
-              <div className="flex-1">
-                <p className="text-sm text-gray-200 mb-1">{task.text}</p>
-                <button onClick={() => openWorkspace(task.clientId)} className="text-[10px] uppercase tracking-wider font-bold text-indigo-400 hover:text-indigo-300">
-                  {task.clientName}
-                </button>
+              {/* RIGHT COLUMN: CREATION FORM & AGENDA */}
+              <div className="flex flex-col gap-6 h-[600px]">
+                
+                {/* 👇 STRICT SECURITY WRAP: ONLY ADMINS SEE THIS 👇 */}
+                {isTopLevelAdmin ? (
+                  <div className="bg-gradient-to-br from-indigo-900/40 to-purple-900/40 rounded-xl border border-indigo-500/30 p-5 shrink-0">
+                    <h3 className="font-bold text-white mb-1 flex items-center gap-2">
+                      New Enriched Prospect <Sparkles size={14} className="text-indigo-400"/>
+                    </h3>
+                    <p className="text-xs text-indigo-300 mb-3">AI will auto-fetch HQ, Industry, and Logo.</p>
+                    
+                    <form onSubmit={handleAddClient} className="flex flex-col gap-3">
+                      <input type="text" value={newClientName} onChange={(e) => setNewClientName(e.target.value)} placeholder="Company name..." className="w-full bg-[#0B0F19]/50 border border-indigo-500/30 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-400" disabled={isAdding} />
+                      
+                      <div className="flex gap-2">
+                        <select value={newCurrency} onChange={(e) => setNewCurrency(e.target.value)} className="bg-[#0B0F19]/50 border border-indigo-500/30 rounded-lg px-2 py-2 text-sm text-white focus:outline-none cursor-pointer">
+                          <option value="USD">USD $</option>
+                          <option value="INR">INR ₹</option>
+                        </select>
+                        <input type="number" value={newDealValue} onChange={(e) => setNewDealValue(e.target.value)} placeholder="Deal Value..." className="flex-1 bg-[#0B0F19]/50 border border-indigo-500/30 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-400" disabled={isAdding} />
+                      </div>
+
+                      <button type="submit" disabled={isAdding} className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg font-medium transition-colors">
+                        {isAdding ? 'Enriching...' : '+ New Deal'}
+                      </button>
+                    </form>
+                  </div>
+                ) : null}
+                {/* 👆 END SECURITY WRAP 👆 */}
+                
+                {/* MY AGENDA (EVERYONE SEES THIS) */}
+                <div className="bg-[#111522] rounded-xl border border-gray-800 flex flex-col flex-1 overflow-hidden">
+                  <div className="p-5 border-b border-gray-800">
+                    <div className="flex items-center gap-2 text-purple-400">
+                      <Calendar size={18}/> <h3 className="font-bold text-white">My Agenda</h3>
+                    </div>
+                  </div>
+                  <div className="flex-1 overflow-y-auto p-5 custom-scrollbar">
+                    {myUpcomingMeetings.length === 0 ? (
+                      <p className="text-sm text-gray-500 text-center mt-4">No upcoming meetings.</p>
+                    ) : (
+                      <div className="space-y-3">
+                        {myUpcomingMeetings.map((m, i) => (
+                          <div key={i} onClick={() => openWorkspace(m.clientId)} className="p-3 bg-[#1C2232] rounded-lg border border-gray-800/60 border-l-2 border-l-purple-500 cursor-pointer hover:bg-white/5 transition-colors">
+                            <span className="text-xs font-bold text-purple-400">{m.clientName}</span>
+                            <p className="text-sm text-gray-200 mt-1">{m.text}</p>
+                            <span className="text-[10px] text-gray-500 mt-2 block">{new Date(m.date).toLocaleDateString()}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
               </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  </div>
-
-  {/* RIGHT COLUMN: CREATION FORM & AGENDA */}
-  <div className="flex flex-col gap-6 h-[600px]">
-    
-    {/* 👇 STRICT SECURITY WRAP: ONLY ADMINS SEE THIS 👇 */}
-    {isTopLevelAdmin && (
-      <div className="bg-gradient-to-br from-indigo-900/40 to-purple-900/40 rounded-xl border border-indigo-500/30 p-5 shrink-0">
-        <h3 className="font-bold text-white mb-1 flex items-center gap-2">
-          New Enriched Prospect <Sparkles size={14} className="text-indigo-400"/>
-        </h3>
-        <p className="text-xs text-indigo-300 mb-3">AI will auto-fetch HQ, Industry, and Logo.</p>
-        
-        <form onSubmit={handleAddClient} className="flex flex-col gap-3">
-          <input type="text" value={newClientName} onChange={(e) => setNewClientName(e.target.value)} placeholder="Company name..." className="w-full bg-[#0B0F19]/50 border border-indigo-500/30 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-400" disabled={isAdding} />
-          
-          <div className="flex gap-2">
-            <select value={newCurrency} onChange={(e) => setNewCurrency(e.target.value)} className="bg-[#0B0F19]/50 border border-indigo-500/30 rounded-lg px-2 py-2 text-sm text-white focus:outline-none cursor-pointer">
-              <option value="USD">USD $</option>
-              <option value="INR">INR ₹</option>
-            </select>
-            <input type="number" value={newDealValue} onChange={(e) => setNewDealValue(e.target.value)} placeholder="Deal Value..." className="flex-1 bg-[#0B0F19]/50 border border-indigo-500/30 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-400" disabled={isAdding} />
-          </div>
-
-          <button type="submit" disabled={isAdding} className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg font-medium transition-colors">
-            {isAdding ? 'Enriching...' : '+ New Deal'}
-          </button>
-        </form>
-      </div>
-    )}
-    {/* 👆 END SECURITY WRAP 👆 */}
-    
-    {/* MY AGENDA (EVERYONE SEES THIS) */}
-    <div className="bg-[#111522] rounded-xl border border-gray-800 flex flex-col flex-1 overflow-hidden">
-      <div className="p-5 border-b border-gray-800">
-        <div className="flex items-center gap-2 text-purple-400">
-          <Calendar size={18}/> <h3 className="font-bold text-white">My Agenda</h3>
-        </div>
-      </div>
-      <div className="flex-1 overflow-y-auto p-5 custom-scrollbar">
-        {myUpcomingMeetings.length === 0 ? (
-          <p className="text-sm text-gray-500 text-center mt-4">No upcoming meetings.</p>
-        ) : (
-          <div className="space-y-3">
-            {myUpcomingMeetings.map((m, i) => (
-              <div key={i} onClick={() => openWorkspace(m.clientId)} className="p-3 bg-[#1C2232] rounded-lg border border-gray-800/60 border-l-2 border-l-purple-500 cursor-pointer hover:bg-white/5 transition-colors">
-                <span className="text-xs font-bold text-purple-400">{m.clientName}</span>
-                <p className="text-sm text-gray-200 mt-1">{m.text}</p>
-                <span className="text-[10px] text-gray-500 mt-2 block">{new Date(m.date).toLocaleDateString()}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-
-  </div>
-</div>
             </div>
           </div>
         )}
@@ -1074,29 +1008,29 @@ export default function SalesOS() {
                             </div>
 
                             <div className="flex items-center gap-1.5 mb-3">
-   <span className={`text-[11px] font-bold px-2 py-1 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20`}>
-     {formatMoney(client.dealValue, client.currency || 'USD')}
-   </span>
-</div>
+                               <span className={`text-[11px] font-bold px-2 py-1 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20`}>
+                                 {formatMoney(client.dealValue, client.currency || 'USD')}
+                               </span>
+                            </div>
 
-<p className="text-[10px] text-gray-500 mb-2">{client.owner ? client.owner.split('@')[0] : 'Unassigned'}</p>
+                            <p className="text-[10px] text-gray-500 mb-2">{client.owner ? client.owner.split('@')[0] : 'Unassigned'}</p>
 
-{/* 👇 NEW GRANT ACCESS BUTTON FOR BOARD VIEW 👇 */}
-{isTopLevelAdmin && (
-  <button 
-    onClick={(e) => {
-      e.stopPropagation();
-      setDealToGrantAccess(client); 
-      setIsGrantModalOpen(true);
-    }}
-    className="flex items-center w-fit gap-1.5 text-xs font-bold text-indigo-400 hover:text-indigo-300 bg-indigo-500/10 hover:bg-indigo-500/20 px-2 py-1 rounded-md transition-colors mb-3"
-  >
-    <Shield size={14} />
-    Grant Access
-  </button>
-)}
+                            {/* 👇 GRANT ACCESS BUTTON FOR BOARD VIEW 👇 */}
+                            {isTopLevelAdmin ? (
+                              <button 
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDealToGrantAccess(client); 
+                                  setIsGrantModalOpen(true);
+                                }}
+                                className="flex items-center w-fit gap-1.5 text-xs font-bold text-indigo-400 hover:text-indigo-300 bg-indigo-500/10 hover:bg-indigo-500/20 px-2 py-1 rounded-md transition-colors mb-3"
+                              >
+                                <Shield size={14} />
+                                Grant Access
+                              </button>
+                            ) : null}
 
-<div className="flex justify-between items-center text-xs text-gray-400 border-t border-gray-800 pt-3">
+                            <div className="flex justify-between items-center text-xs text-gray-400 border-t border-gray-800 pt-3">
                               <span className="flex items-center gap-1.5"><ListTodo size={12} /> {client.tasks?.filter(t => !t.completed).length || 0}</span>
                               <button onClick={() => openWorkspace(client.id)} className="text-[10px] uppercase font-bold tracking-wider text-indigo-400 hover:text-indigo-300 flex items-center gap-1">
                                 Open <ArrowRight size={10}/>
@@ -1149,34 +1083,33 @@ export default function SalesOS() {
                             
                             <div className="col-span-3 flex items-center justify-end gap-4 text-xs text-gray-400">
   
-  {/* 👇 NEW GRANT ACCESS BUTTON FOR LIST VIEW 👇 */}
-  {isTopLevelAdmin && (
-    <button 
-      onClick={(e) => {
-        e.stopPropagation();
-        setDealToGrantAccess(client); 
-        setIsGrantModalOpen(true);
-      }}
-      className="text-xs text-indigo-400 hover:text-indigo-300 font-medium flex items-center gap-1 bg-indigo-500/10 hover:bg-indigo-500/20 px-2 py-1 rounded transition-colors"
-    >
-      <Shield size={14} /> Grant
-    </button>
-  )}
+                              {/* 👇 GRANT ACCESS BUTTON FOR LIST VIEW 👇 */}
+                              {isTopLevelAdmin ? (
+                                <button 
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setDealToGrantAccess(client); 
+                                    setIsGrantModalOpen(true);
+                                  }}
+                                  className="text-xs text-indigo-400 hover:text-indigo-300 font-medium flex items-center gap-1 bg-indigo-500/10 hover:bg-indigo-500/20 px-2 py-1 rounded transition-colors"
+                                >
+                                  <Shield size={14} /> Grant
+                                </button>
+                              ) : null}
 
-  <button onClick={() => openWorkspace(client.id)} className="text-xs text-indigo-400 hover:text-indigo-300 font-medium flex items-center gap-1">
-    Open <ArrowRight size={14}/>
-  </button>
-  <button onClick={() => {if(window.confirm("Delete client?")) deleteDoc(doc(db, 'clients', client.id))}} className="text-gray-600 hover:text-red-400 transition-colors opacity-0 group-hover:opacity-100">
-    <Trash2 size={14}/>
-  </button>
-</div>
+                              <button onClick={() => openWorkspace(client.id)} className="text-xs text-indigo-400 hover:text-indigo-300 font-medium flex items-center gap-1">
+                                Open <ArrowRight size={14}/>
+                              </button>
+                              <button onClick={() => {if(window.confirm("Delete client?")) deleteDoc(doc(db, 'clients', client.id))}} className="text-gray-600 hover:text-red-400 transition-colors opacity-0 group-hover:opacity-100">
+                                <Trash2 size={14}/>
+                              </button>
+                            </div>
                           </div>
                         ))
                       )}
                     </div>
                   </div>
                 </div>
-
 
                 <div className="xl:col-span-1">
                   <div className="bg-[#111522] rounded-xl border border-gray-800 flex flex-col h-[550px] overflow-hidden">
