@@ -919,11 +919,9 @@ export default function SalesOS() {
           <input type="number" value={newDealValue} onChange={(e) => setNewDealValue(e.target.value)} placeholder="Deal Value..." className="flex-1 bg-[#0B0F19]/50 border border-indigo-500/30 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-400" disabled={isAdding} />
         </div>
 
-        {/* Note: I added type="submit" and the isAdding check back in so your UI updates when the AI is thinking! */}
         <button 
           type="submit"
           disabled={isAdding}
-          onClick={() => setIsCreateModalOpen(true)}
           className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg font-medium transition-colors"
         >
           {isAdding ? 'Enriching...' : '+ New Deal'}
@@ -933,29 +931,31 @@ export default function SalesOS() {
   )}
   {/* 👆 END SECURITY WRAP 👆 */}
   
+  {/* AGENDA CALENDAR (EVERYONE SEES THIS) */}
   <div className="bg-[#111522] rounded-xl border border-gray-800 flex flex-col flex-1 overflow-hidden">
     <div className="p-5 border-b border-gray-800">
       <div className="flex items-center gap-2 text-purple-400">
         <Calendar size={18}/> <h3 className="font-bold text-white">My Agenda</h3>
       </div>
-                  </div>
-                  <div className="flex-1 overflow-y-auto p-5 custom-scrollbar">
-                    {myUpcomingMeetings.length === 0 ? (
-                      <p className="text-sm text-gray-500 text-center mt-4">No upcoming meetings.</p>
-                    ) : (
-                      <div className="space-y-3">
-                        {myUpcomingMeetings.map((m, i) => (
-                          <div key={i} onClick={() => openWorkspace(m.clientId)} className="p-3 bg-[#1C2232] rounded-lg border border-gray-800/60 border-l-2 border-l-purple-500 cursor-pointer hover:bg-white/5 transition-colors">
-                            <span className="text-xs font-bold text-purple-400">{m.clientName}</span>
-                            <p className="text-sm text-gray-200 mt-1">{m.text}</p>
-                            <span className="text-[10px] text-gray-500 mt-2 block">{new Date(m.date).toLocaleDateString()}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
+    </div>
+    
+    <div className="flex-1 overflow-y-auto p-5 custom-scrollbar">
+      {myUpcomingMeetings.length === 0 ? (
+        <p className="text-sm text-gray-500 text-center mt-4">No upcoming meetings.</p>
+      ) : (
+        <div className="space-y-3">
+          {myUpcomingMeetings.map((m, i) => (
+            <div key={i} onClick={() => openWorkspace(m.clientId)} className="p-3 bg-[#1C2232] rounded-lg border border-gray-800/60 border-l-2 border-l-purple-500 cursor-pointer hover:bg-white/5 transition-colors">
+              <span className="text-xs font-bold text-purple-400">{m.clientName}</span>
+              <p className="text-sm text-gray-200 mt-1">{m.text}</p>
+              <span className="text-[10px] text-gray-500 mt-2 block">{new Date(m.date).toLocaleDateString()}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  </div>
+</div>
             </div>
           </div>
         )}
