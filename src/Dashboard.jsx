@@ -53,6 +53,8 @@ export default function SalesOS() {
   
   // --- SECURITY KEY ---
   const isTopLevelAdmin = currentUserRole === 'admin' || currentUserRole === 'founder' || currentUserRole === 'co-founder';
+  // Add this line
+  console.log("SECURITY DEBUG: Role is", currentUserRole, "Is Admin?", isTopLevelAdmin);
 
   // --- GLOBAL MEETING HUB STATES ---
   const [isMeetingModalOpen, setIsMeetingModalOpen] = useState(false);
@@ -727,17 +729,20 @@ export default function SalesOS() {
 
             <div className="px-4 space-y-1 mb-6 shrink-0">
               
-              {/* EVERYONE GETS THE KANBAN BOARD NOW (Dynamic Title) */}
-              <button 
-                onClick={() => setActiveView('global')}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
-                  activeView === 'global' ? 'bg-[#8B5CF6] text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                <Globe size={20} />
-                <span>{isTopLevelAdmin ? 'Global Dashboard' : 'My Pipeline'}</span>
-              </button>
+              {/* ADMIN ONLY: GLOBAL DASHBOARD */}
+              {isTopLevelAdmin && (
+                <button 
+                  onClick={() => setActiveView('global')}
+                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
+                    activeView === 'global' ? 'bg-[#8B5CF6] text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <Globe size={20} />
+                  <span>Global Dashboard</span>
+                </button>
+              )}
 
+              {/* EVERYONE: MY DESK */}
               <button 
                 onClick={() => setActiveView('my_desk')}
                 className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
@@ -748,10 +753,12 @@ export default function SalesOS() {
                 <span>My Desk</span>
               </button>
               
+              {/* EVERYONE: MEETING HUB */}
               <button onClick={() => setActiveView('meetings')} className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium transition-all ${activeView === 'meetings' ? 'bg-indigo-600 text-white shadow-md' : 'text-gray-400 hover:bg-white/5 hover:text-gray-200'}`}>
                 <Video size={18}/> Meeting Hub
               </button>
               
+              {/* ADMIN ONLY: HR CONTROL */}
               {currentUserRole === 'admin' && (
                 <button onClick={() => setActiveView('admin_hr')} className={`w-full flex items-center justify-between px-4 py-2.5 rounded-lg text-sm font-medium transition-all mt-4 ${activeView === 'admin_hr' ? 'bg-orange-600/20 text-orange-400 border border-orange-500/30' : 'text-gray-400 hover:bg-white/5 hover:text-gray-200'}`}>
                   <div className="flex items-center gap-3"><ShieldCheck size={18}/> HR Control</div>
@@ -764,6 +771,7 @@ export default function SalesOS() {
               )}
             </div>
 
+            {/* SEARCH */}
             <div className="px-4 mb-4 shrink-0 relative">
               <Search className="absolute left-7 top-2.5 h-4 w-4 text-gray-500"/>
               <input type="text" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search companies..." className="w-full bg-[#1C2232] border border-gray-700 rounded-lg pl-9 pr-4 py-2 text-sm text-white focus:outline-none focus:border-indigo-500" />
@@ -865,30 +873,30 @@ export default function SalesOS() {
               <div className="flex flex-col gap-6 h-[600px]">
                 
                 {/* 👇 STRICT SECURITY WRAP: ONLY ADMINS SEE THIS 👇 */}
-                {isTopLevelAdmin && (
-                  <div className="bg-gradient-to-br from-indigo-900/40 to-purple-900/40 rounded-xl border border-indigo-500/30 p-5 shrink-0">
-                    <h3 className="font-bold text-white mb-1 flex items-center gap-2">
-                      New Enriched Prospect <Sparkles size={14} className="text-indigo-400"/>
-                    </h3>
-                    <p className="text-xs text-indigo-300 mb-3">AI will auto-fetch HQ, Industry, and Logo.</p>
-                    
-                    <form onSubmit={handleAddClient} className="flex flex-col gap-3">
-                      <input type="text" value={newClientName} onChange={(e) => setNewClientName(e.target.value)} placeholder="Company name..." className="w-full bg-[#0B0F19]/50 border border-indigo-500/30 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-400" disabled={isAdding} />
-                      
-                      <div className="flex gap-2">
-                        <select value={newCurrency} onChange={(e) => setNewCurrency(e.target.value)} className="bg-[#0B0F19]/50 border border-indigo-500/30 rounded-lg px-2 py-2 text-sm text-white focus:outline-none cursor-pointer">
-                          <option value="USD">USD $</option>
-                          <option value="INR">INR ₹</option>
-                        </select>
-                        <input type="number" value={newDealValue} onChange={(e) => setNewDealValue(e.target.value)} placeholder="Deal Value..." className="flex-1 bg-[#0B0F19]/50 border border-indigo-500/30 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-400" disabled={isAdding} />
-                      </div>
+                {isTopLevelAdmin ? (
+  <div className="bg-gradient-to-br from-indigo-900/40 to-purple-900/40 rounded-xl border border-indigo-500/30 p-5 shrink-0">
+    <h3 className="font-bold text-white mb-1 flex items-center gap-2">
+      New Enriched Prospect <Sparkles size={14} className="text-indigo-400"/>
+    </h3>
+    <p className="text-xs text-indigo-300 mb-3">AI will auto-fetch HQ, Industry, and Logo.</p>
+    
+    <form onSubmit={handleAddClient} className="flex flex-col gap-3">
+      <input type="text" value={newClientName} onChange={(e) => setNewClientName(e.target.value)} placeholder="Company name..." className="w-full bg-[#0B0F19]/50 border border-indigo-500/30 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-400" disabled={isAdding} />
+      
+      <div className="flex gap-2">
+        <select value={newCurrency} onChange={(e) => setNewCurrency(e.target.value)} className="bg-[#0B0F19]/50 border border-indigo-500/30 rounded-lg px-2 py-2 text-sm text-white focus:outline-none cursor-pointer">
+          <option value="USD">USD $</option>
+          <option value="INR">INR ₹</option>
+        </select>
+        <input type="number" value={newDealValue} onChange={(e) => setNewDealValue(e.target.value)} placeholder="Deal Value..." className="flex-1 bg-[#0B0F19]/50 border border-indigo-500/30 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-400" disabled={isAdding} />
+      </div>
 
-                      <button type="submit" disabled={isAdding} className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg font-medium transition-colors">
-                        {isAdding ? 'Enriching...' : '+ New Deal'}
-                      </button>
-                    </form>
-                  </div>
-                )}
+      <button type="submit" disabled={isAdding} className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg font-medium transition-colors">
+        {isAdding ? 'Enriching...' : '+ New Deal'}
+      </button>
+    </form>
+  </div>
+) : null}
                 {/* 👆 END SECURITY WRAP 👆 */}
                 
                 {/* MY AGENDA (EVERYONE SEES THIS) */}
