@@ -96,6 +96,7 @@ export default function ChatCopilot({
             "name": "Company Name", 
             "status": "Discovery Phase", 
             "dealValue": 100000,
+            "assignedEmployees": [],
             "cheatSheet": {
               "aiBrief": "A 2-sentence strategic analysis of the company's business model and why they need our services.",
               "painPoints": ["Potential operational bottleneck", "Scaling challenge", "Cost inefficiency"]

@@ -5,9 +5,9 @@ import {
   AlertTriangle, BellRing, Briefcase, CheckCircle2, AlertCircle, Bot, Sunrise, X,
   List, LayoutGrid, ShieldAlert, ShieldCheck, UserPlus, UserX,
   DollarSign, IndianRupee, TrendingUp, PieChart,
-  Building2, MapPin, Loader2, Mic, Video, Clock, Plus, BookOpen, User, Settings, Globe, Monitor
+  Building2, MapPin, Loader2, Mic, Video, Clock, Plus, BookOpen, User, Settings, Globe, Monitor, Shield
 } from 'lucide-react';
-import { collection, onSnapshot, query, addDoc, serverTimestamp, doc, deleteDoc, updateDoc, arrayUnion, setDoc } from 'firebase/firestore';
+import { collection, onSnapshot, query, addDoc, serverTimestamp, doc, deleteDoc, updateDoc, arrayUnion, setDoc, where } from 'firebase/firestore';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { db, auth } from './lib/firebase';
 import { initializeApp } from 'firebase/app';
@@ -16,6 +16,8 @@ import { useStore } from './store';
 import ChatCopilot from './components/ChatCopilot';
 import ClientWorkspace from './components/ClientWorkspace'; 
 import ProfileSettings from './components/ProfileSettings'; // Adjust path if needed
+import GrantAccessModal from './components/GrantAccessModal';
+
 const firebaseConfig = {
   apiKey: "AIzaSyD1c8eX08n7bF5gf0UjMo_I1p_TKO5Twu0",
   authDomain: "terminus-labs-2c7e2.firebaseapp.com",
@@ -50,6 +52,9 @@ export default function SalesOS() {
   // --- VOICE ASSISTANT STATES ---
   const [isRecording, setIsRecording] = useState(false);
   const [isProcessingVoice, setIsProcessingVoice] = useState(false);
+  
+  const [isGrantModalOpen, setIsGrantModalOpen] = useState(false);
+  const [dealToGrantAccess, setDealToGrantAccess] = useState(null);
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
   
@@ -142,18 +147,39 @@ export default function SalesOS() {
 
   // --- CRM DATA LISTENER ---
   useEffect(() => {
-    if (authStatus !== 'approved') return;
-    const q = query(collection(db, 'clients'));
+    // Wait until auth is approved and the user profile has finished loading from Firebase
+    if (authStatus !== 'approved' || !auth.currentUser || !userProfile) return;
+
+    // Determine security clearance
+    const isTopLevelAdmin = ['admin', 'founder', 'co-founder'].includes(userProfile.role);
+
+    // 1. DYNAMIC SECURITY QUERY
+    let q;
+    if (isTopLevelAdmin) {
+      // Top-level admins fetch the entire company pipeline
+      q = query(collection(db, 'clients'));
+    } else {
+      // Standard employees ONLY fetch deals they are explicitly assigned to
+      q = query(
+        collection(db, 'clients'), 
+        where('assignedEmployees', 'array-contains', auth.currentUser.email)
+      );
+    }
+
+    // 2. REAL-TIME LISTENER
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const clientsData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setRealClients(clientsData);
+      
+      // Auto-update the selected client if they have it open
       if (selectedClient) {
         const updatedSelected = clientsData.find(c => c.id === selectedClient.id);
         if (updatedSelected) setSelectedClient(updatedSelected);
       }
     });
+
     return () => unsubscribe();
-  }, [authStatus, selectedClient, setSelectedClient]);
+}, [authStatus, selectedClient, setSelectedClient, userProfile]);
 
   // --- ADMIN HR PROVISIONING ACTIONS ---
   const handleApproveHire = async (notif) => {
@@ -705,6 +731,17 @@ export default function SalesOS() {
           </div>
         </div>
       )}
+      {/* 👇 1. PASTE THE NEW GRANT ACCESS MODAL RIGHT HERE 👇 */}
+      {isGrantModalOpen && dealToGrantAccess && (
+        <GrantAccessModal 
+          dealId={dealToGrantAccess.id}
+          currentAssigned={dealToGrantAccess.assignedEmployees || []}
+          onClose={() => {
+            setIsGrantModalOpen(false);
+            setDealToGrantAccess(null);
+          }}
+        />
+      )}
 
       {/* SIDEBAR */}
       {activeView !== 'workspace' && (
@@ -986,14 +1023,29 @@ export default function SalesOS() {
                             </div>
 
                             <div className="flex items-center gap-1.5 mb-3">
-                               <span className={`text-[11px] font-bold px-2 py-1 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20`}>
-                                 {formatMoney(client.dealValue, client.currency || 'USD')}
-                               </span>
-                            </div>
+   <span className={`text-[11px] font-bold px-2 py-1 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20`}>
+     {formatMoney(client.dealValue, client.currency || 'USD')}
+   </span>
+</div>
 
-                            <p className="text-[10px] text-gray-500 mb-3">{client.owner ? client.owner.split('@')[0] : 'Unassigned'}</p>
-                            
-                            <div className="flex justify-between items-center text-xs text-gray-400 border-t border-gray-800 pt-3">
+<p className="text-[10px] text-gray-500 mb-2">{client.owner ? client.owner.split('@')[0] : 'Unassigned'}</p>
+
+{/* 👇 NEW GRANT ACCESS BUTTON FOR BOARD VIEW 👇 */}
+{isTopLevelAdmin && (
+  <button 
+    onClick={(e) => {
+      e.stopPropagation();
+      setDealToGrantAccess(client); 
+      setIsGrantModalOpen(true);
+    }}
+    className="flex items-center w-fit gap-1.5 text-xs font-bold text-indigo-400 hover:text-indigo-300 bg-indigo-500/10 hover:bg-indigo-500/20 px-2 py-1 rounded-md transition-colors mb-3"
+  >
+    <Shield size={14} />
+    Grant Access
+  </button>
+)}
+
+<div className="flex justify-between items-center text-xs text-gray-400 border-t border-gray-800 pt-3">
                               <span className="flex items-center gap-1.5"><ListTodo size={12} /> {client.tasks?.filter(t => !t.completed).length || 0}</span>
                               <button onClick={() => openWorkspace(client.id)} className="text-[10px] uppercase font-bold tracking-wider text-indigo-400 hover:text-indigo-300 flex items-center gap-1">
                                 Open <ArrowRight size={10}/>
@@ -1045,13 +1097,28 @@ export default function SalesOS() {
                             </div>
                             
                             <div className="col-span-3 flex items-center justify-end gap-4 text-xs text-gray-400">
-                              <button onClick={() => openWorkspace(client.id)} className="text-xs text-indigo-400 hover:text-indigo-300 font-medium flex items-center gap-1">
-                                Open <ArrowRight size={14}/>
-                              </button>
-                              <button onClick={() => {if(window.confirm("Delete client?")) deleteDoc(doc(db, 'clients', client.id))}} className="text-gray-600 hover:text-red-400 transition-colors opacity-0 group-hover:opacity-100">
-                                <Trash2 size={14}/>
-                              </button>
-                            </div>
+  
+  {/* 👇 NEW GRANT ACCESS BUTTON FOR LIST VIEW 👇 */}
+  {isTopLevelAdmin && (
+    <button 
+      onClick={(e) => {
+        e.stopPropagation();
+        setDealToGrantAccess(client); 
+        setIsGrantModalOpen(true);
+      }}
+      className="text-xs text-indigo-400 hover:text-indigo-300 font-medium flex items-center gap-1 bg-indigo-500/10 hover:bg-indigo-500/20 px-2 py-1 rounded transition-colors"
+    >
+      <Shield size={14} /> Grant
+    </button>
+  )}
+
+  <button onClick={() => openWorkspace(client.id)} className="text-xs text-indigo-400 hover:text-indigo-300 font-medium flex items-center gap-1">
+    Open <ArrowRight size={14}/>
+  </button>
+  <button onClick={() => {if(window.confirm("Delete client?")) deleteDoc(doc(db, 'clients', client.id))}} className="text-gray-600 hover:text-red-400 transition-colors opacity-0 group-hover:opacity-100">
+    <Trash2 size={14}/>
+  </button>
+</div>
                           </div>
                         ))
                       )}
