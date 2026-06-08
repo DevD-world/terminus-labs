@@ -59,7 +59,7 @@ export default function SalesOS() {
   const audioChunksRef = useRef([]);
   
   // This checks if the user has top-level clearance
-  const isTopLevelAdmin = ['admin', 'founder', 'co-founder'].includes(userProfile?.role);
+  const isTopLevelAdmin = ['admin', 'founder', 'co-founder'].includes(currentUserRole);
 
   // --- GLOBAL MEETING HUB STATES ---
   const [isMeetingModalOpen, setIsMeetingModalOpen] = useState(false);
@@ -146,12 +146,13 @@ export default function SalesOS() {
   }, []);
 
   // --- CRM DATA LISTENER ---
+  // --- CRM DATA LISTENER ---
   useEffect(() => {
-    // Wait until auth is approved and the user profile has finished loading from Firebase
-    if (authStatus !== 'approved' || !auth.currentUser || !userProfile) return;
+    // Wait until auth is approved and the user role has been determined
+    if (authStatus !== 'approved' || !auth.currentUser || !currentUserRole) return;
 
-    // Determine security clearance
-    const isTopLevelAdmin = ['admin', 'founder', 'co-founder'].includes(userProfile.role);
+    // Determine security clearance using the existing firewall role
+    const isTopLevelAdmin = ['admin', 'founder', 'co-founder'].includes(currentUserRole);
 
     // 1. DYNAMIC SECURITY QUERY
     let q;
@@ -179,7 +180,7 @@ export default function SalesOS() {
     });
 
     return () => unsubscribe();
-}, [authStatus, selectedClient, setSelectedClient, userProfile]);
+  }, [authStatus, selectedClient, setSelectedClient, currentUserRole]);
 
   // --- ADMIN HR PROVISIONING ACTIONS ---
   const handleApproveHire = async (notif) => {
@@ -1375,7 +1376,7 @@ export default function SalesOS() {
         allMeetings={allMeetings}
         hrNotifications={hrNotifications}
         pipelineStats={pipelineStats}
-        userRole={userProfile?.role || 'employee'}
+        userRole={currentUserRole || 'employee'}
       />
     </div>
   );
