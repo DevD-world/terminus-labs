@@ -18,16 +18,6 @@ import ClientWorkspace from './components/ClientWorkspace';
 import ProfileSettings from './components/ProfileSettings';
 import GrantAccessModal from './components/GrantAccessModal';
 
-const firebaseConfig = {
-  apiKey: "AIzaSyD1c8eX08n7bF5gf0UjMo_I1p_TKO5Twu0",
-  authDomain: "terminus-labs-2c7e2.firebaseapp.com",
-  projectId: "terminus-labs-2c7e2",
-  storageBucket: "terminus-labs-2c7e2.firebasestorage.app",
-  messagingSenderId: "658908666612",
-  appId: "1:658908666612:web:759a527aa2c809f61e1ca1",
-  measurementId: "G-KYDE4LQTHL"
-};
-
 export default function SalesOS() {
   const selectedClient = useStore((state) => state.selectedClient);
   const setSelectedClient = useStore((state) => state.setSelectedClient);
@@ -185,8 +175,6 @@ export default function SalesOS() {
       const userCredential = await createUserWithEmailAndPassword(secondaryAuth, notif.suggestedEmail, tempPassword);
       await secondaryAuth.signOut(); 
       const safeNewEmail = notif.suggestedEmail.toLowerCase();
-
-      alert("STOP! I am about to save this ID to Firebase: " + safeNewEmail);
 
       await setDoc(doc(db, 'employees', safeNewEmail), {
         email: safeNewEmail,
@@ -736,17 +724,17 @@ export default function SalesOS() {
             </div>
 
             <div className="px-4 space-y-1 mb-6 shrink-0">
-              {isTopLevelAdmin ? (
-                <button 
-                  onClick={() => setActiveView('global')}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
-                    activeView === 'global' ? 'bg-[#8B5CF6] text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  <Globe size={20} />
-                  <span>Global Dashboard</span>
-                </button>
-              ) : null}
+              
+              {/* EVERYONE GETS THE KANBAN BOARD NOW (Dynamic Title) */}
+              <button 
+                onClick={() => setActiveView('global')}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
+                  activeView === 'global' ? 'bg-[#8B5CF6] text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <Globe size={20} />
+                <span>{isTopLevelAdmin ? 'Global Dashboard' : 'My Pipeline'}</span>
+              </button>
 
               <button 
                 onClick={() => setActiveView('my_desk')}
@@ -875,7 +863,7 @@ export default function SalesOS() {
               <div className="flex flex-col gap-6 h-[600px]">
                 
                 {/* 👇 STRICT SECURITY WRAP: ONLY ADMINS SEE THIS 👇 */}
-                {isTopLevelAdmin ? (
+                {isTopLevelAdmin && (
                   <div className="bg-gradient-to-br from-indigo-900/40 to-purple-900/40 rounded-xl border border-indigo-500/30 p-5 shrink-0">
                     <h3 className="font-bold text-white mb-1 flex items-center gap-2">
                       New Enriched Prospect <Sparkles size={14} className="text-indigo-400"/>
@@ -898,7 +886,7 @@ export default function SalesOS() {
                       </button>
                     </form>
                   </div>
-                ) : null}
+                )}
                 {/* 👆 END SECURITY WRAP 👆 */}
                 
                 {/* MY AGENDA (EVERYONE SEES THIS) */}
@@ -933,7 +921,10 @@ export default function SalesOS() {
         {/* --- VIEW 2: GLOBAL OVERVIEW WITH REVENUE ENGINE --- */}
         {activeView === 'global' && (
           <div className="flex-1 overflow-y-auto p-8 bg-[#0B0F19] custom-scrollbar flex flex-col">
-            {renderHeader("Global Forecast & Pipeline", "Real-time revenue intelligence and team pipeline health.")}
+            {renderHeader(
+              isTopLevelAdmin ? "Global Forecast & Pipeline" : "My Pipeline", 
+              isTopLevelAdmin ? "Real-time revenue intelligence and team pipeline health." : "Track your assigned deals and pipeline forecast."
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8 shrink-0">
               <div className="bg-gradient-to-br from-indigo-900/20 to-[#111522] p-5 rounded-xl border border-indigo-500/20 relative overflow-hidden">
@@ -1016,7 +1007,7 @@ export default function SalesOS() {
                             <p className="text-[10px] text-gray-500 mb-2">{client.owner ? client.owner.split('@')[0] : 'Unassigned'}</p>
 
                             {/* 👇 GRANT ACCESS BUTTON FOR BOARD VIEW 👇 */}
-                            {isTopLevelAdmin ? (
+                            {isTopLevelAdmin && (
                               <button 
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -1028,7 +1019,7 @@ export default function SalesOS() {
                                 <Shield size={14} />
                                 Grant Access
                               </button>
-                            ) : null}
+                            )}
 
                             <div className="flex justify-between items-center text-xs text-gray-400 border-t border-gray-800 pt-3">
                               <span className="flex items-center gap-1.5"><ListTodo size={12} /> {client.tasks?.filter(t => !t.completed).length || 0}</span>
@@ -1084,7 +1075,7 @@ export default function SalesOS() {
                             <div className="col-span-3 flex items-center justify-end gap-4 text-xs text-gray-400">
   
                               {/* 👇 GRANT ACCESS BUTTON FOR LIST VIEW 👇 */}
-                              {isTopLevelAdmin ? (
+                              {isTopLevelAdmin && (
                                 <button 
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -1095,14 +1086,16 @@ export default function SalesOS() {
                                 >
                                   <Shield size={14} /> Grant
                                 </button>
-                              ) : null}
+                              )}
 
                               <button onClick={() => openWorkspace(client.id)} className="text-xs text-indigo-400 hover:text-indigo-300 font-medium flex items-center gap-1">
                                 Open <ArrowRight size={14}/>
                               </button>
-                              <button onClick={() => {if(window.confirm("Delete client?")) deleteDoc(doc(db, 'clients', client.id))}} className="text-gray-600 hover:text-red-400 transition-colors opacity-0 group-hover:opacity-100">
-                                <Trash2 size={14}/>
-                              </button>
+                              {isTopLevelAdmin && (
+                                <button onClick={() => {if(window.confirm("Delete client?")) deleteDoc(doc(db, 'clients', client.id))}} className="text-gray-600 hover:text-red-400 transition-colors opacity-0 group-hover:opacity-100">
+                                  <Trash2 size={14}/>
+                                </button>
+                              )}
                             </div>
                           </div>
                         ))
