@@ -197,10 +197,11 @@ export default function SalesOS() {
 
       // 3. Immediately sign out of the secondary instance to prevent admin conflicts
       await secondaryAuth.signOut(); 
+      const safeNewEmail = notif.suggestedEmail.toLowerCase();
 
       // 4. Create the Employee Database Record USING THE UID (Not the email)
-      await setDoc(doc(db, 'employees', newUserId), {
-        email: notif.suggestedEmail,
+      await setDoc(doc(db, 'employees', safeNewEmail), {
+        email: safeNewEmail,
         personalEmail: notif.personalEmail,
         name: notif.employeeName,
         role: notif.role,
