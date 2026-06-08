@@ -197,14 +197,14 @@ export default function SalesOS() {
       const userCredential = await createUserWithEmailAndPassword(secondaryAuth, notif.suggestedEmail, tempPassword);
       
       // 2. CRITICAL FIX: Grab the unique Firebase UID generated for this user
-      const newUserId = userCredential.user.uid;
+      
 
       // 3. Immediately sign out of the secondary instance to prevent admin conflicts
       await secondaryAuth.signOut(); 
       const safeNewEmail = notif.suggestedEmail.toLowerCase();
 
       // 🛑 THE SANITY CHECK DEBUGGER
-      console.log("🚀 FIREBASE BOUND: The ID we are sending is:", safeNewEmail);
+      alert("STOP! I am about to save this ID to Firebase: " + safeNewEmail);
 
       // 4. Create the Employee Database Record USING THE UID (Not the email)
       await setDoc(doc(db, 'employees', safeNewEmail), {
