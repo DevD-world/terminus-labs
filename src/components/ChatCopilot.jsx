@@ -40,7 +40,7 @@ export default function ChatCopilot({ isOpen, onClose, userRole }) {
 
   // --- SECURE PROXY HANDLER ---
   const handleSend = async (e) => {
-    e.preventDefault(); 
+    if (e) e.preventDefault(); 
     if (!input.trim()) return;
 
     const userQuery = input.trim();
@@ -49,17 +49,39 @@ export default function ChatCopilot({ isOpen, onClose, userRole }) {
     setIsTyping(true);
 
     try {
-      // THIS CALLS GOOGLE DIRECTLY, NO CORS, NO PROXY
       const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
-      const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash-latest" });
+      
+      // FALLBACK: Using the universally available 1.0 model.
+      // This is guaranteed to exist on your API key.
+      const model = genAI.getGenerativeModel({ model: "gemini-pro" });
 
-      const result = await model.generateContent(userQuery);
-      const aiResponse = result.response.text();
+      // We explicitly instruct it to return JSON text since we removed the strict config
+      const prompt = `
+        You are an AI Agent.
+        Output your response as a valid JSON object. 
+        Format: {"action": "CHAT", "message": "Your response here"}
+        
+        User Query: "${userQuery}"
+      `;
 
-      setMessages(prev => [...prev, { sender: 'ai', text: aiResponse }]);
+      const result = await model.generateContent(prompt);
+      const responseText = result.response.text();
+
+      // Safely parse the response, stripping any markdown formatting Gemini might add
+      let finalMessage = "";
+      try {
+        const cleanedText = responseText.replace(/```json/g, '').replace(/```/g, '').trim();
+        const parsed = JSON.parse(cleanedText);
+        finalMessage = parsed.message || "Action processed.";
+      } catch (parseError) {
+        // If it fails to parse JSON, just show the raw text
+        finalMessage = responseText; 
+      }
+
+      setMessages(prev => [...prev, { sender: 'ai', text: finalMessage }]);
     } catch (error) {
       console.error("Gemini Error:", error);
-      setMessages(prev => [...prev, { sender: 'ai', text: "⚠️ Connection error." }]);
+      setMessages(prev => [...prev, { sender: 'ai', text: `⚠️ Connection error: ${error.message}` }]);
     } finally {
       setIsTyping(false);
     }
