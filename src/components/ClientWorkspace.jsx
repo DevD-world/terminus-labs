@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { collection, onSnapshot, query, addDoc, doc, updateDoc, arrayUnion, arrayRemove, deleteDoc } from 'firebase/firestore';
 import { ref, uploadBytesResumable, getDownloadURL, deleteObject } from 'firebase/storage';
-import OpenAI from 'openai';
+import { GoogleGenerativeAI } from '@google/generative-ai';
 import { db, auth, storage } from '../lib/firebase';
 import { useStore } from '../store';
 import { jsPDF } from "jspdf"; 
@@ -17,22 +17,8 @@ import { generateQuoteDocx, generatePitchPptx } from '../lib/DocumentGenerator';
 
 
 export default function ClientWorkspace({ onBack }) {
-  const openai = new OpenAI({
-  apiKey: import.meta.env.VITE_OPENAI_API_KEY,
   
-});
-  // Test if your browser can talk to the internet
-const testConnection = async () => {
-  try {
-    const response = await fetch('https://api.openai.com/v1/models', {
-      method: 'GET',
-      headers: { 'Authorization': `Bearer ${import.meta.env.VITE_OPENAI_API_KEY}` }
-    });
-    console.log("Connection Test Status:", response.status);
-  } catch (err) {
-    console.error("Browser is blocking the request:", err);
-  }
-};
+
   const selectedClient = useStore((state) => state.selectedClient);
   const setSelectedClient = useStore((state) => state.setSelectedClient);
   const chatMessages = useStore((state) => state.chatMessages);
@@ -167,26 +153,7 @@ const testConnection = async () => {
     });
   };
 
-  const handleRegenerateBrief = async () => {
-  setIsRegenerating(true);
-  try {
-    const completion = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
-      messages: [
-        { role: "system", content: "You are a sales assistant. Return ONLY a raw JSON object with keys: background, pitchStrategy, questionsToAsk, painPoints." },
-        { role: "user", content: `Regenerate sales prep brief for "${selectedClient.name}".` }
-      ],
-      response_format: { type: "json_object" }
-    });
-
-    const responseData = JSON.parse(completion.choices[0].message.content);
-    await updateDoc(doc(db, 'clients', selectedClient.id), {
-      cheatSheet: responseData,
-      activities: arrayUnion({ action: `${getCurrentUser()} regenerated brief`, timestamp: new Date().toISOString() })
-    });
-  } catch (error) { console.error("Regen Error:", error); }
-  setIsRegenerating(false);
-};
+  
 
   const handleGeneratePlaybook = () => {
     setIsDrafting(true);
@@ -207,67 +174,117 @@ const testConnection = async () => {
     setIsDrafting(false);
   };
 
+  const handleRegenerateBrief = async () => {
+    setIsRegenerating(true);
+    try {
+      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
+      const model = genAI.getGenerativeModel({ 
+        model: "gemini-1.5-flash",
+        generationConfig: { responseMimeType: "application/json" }
+      });
+
+      const prompt = `Regenerate sales prep brief for "${selectedClient.name}". Generate ONLY raw JSON object. Keys: "background", "pitchStrategy", "questionsToAsk", "painPoints".`;
+      const result = await model.generateContent(prompt);
+      const responseData = JSON.parse(result.response.text());
+
+      await updateDoc(doc(db, 'clients', selectedClient.id), {
+        cheatSheet: responseData,
+        activities: arrayUnion({ action: `${getCurrentUser()} regenerated brief`, timestamp: new Date().toISOString() })
+      });
+    } catch (error) { 
+      console.error("Regen Error:", error); 
+    }
+    setIsRegenerating(false);
+  };
+
+  const handleSummarizeTranscript = async (e) => {
+    e.preventDefault();
+    if (!newNote.trim()) return;
+    setIsSummarizing(true);
+    try {
+      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
+      const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
+      
+      const result = await model.generateContent(`Summarize this messy meeting transcript into 3 short, actionable bullet points: ${newNote}`);
+      
+      await updateDoc(doc(db, 'clients', selectedClient.id), {
+        notes: arrayUnion({ text: `AI Summary:\n${result.response.text()}`, date: new Date().toISOString(), author: 'AI Assistant' }),
+        activities: arrayUnion({ action: `${getCurrentUser()} generated transcript summary`, timestamp: new Date().toISOString() })
+      });
+      setNewNote('');
+    } catch (error) { 
+      console.error(error); 
+    }
+    setIsSummarizing(false);
+  };
+
   const handleGenerateClientPDF = async () => {
-  setIsDrafting(true);
-  try {
-    const notesContext = selectedClient.notes?.map(n => n.text).join(' | ') || 'No notes.';
-    const prompt = `You are an Expert AI Implementation Strategist. The deal with "${selectedClient.name}" is Closed. Generate a "Client AI Training & Prompt Playbook".
+    setIsDrafting(true);
+    try {
+      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
+      const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
+      const notesContext = selectedClient.notes?.map(n => n.text).join(' | ') || 'No specific workflow notes logged yet.';
 
+      const prompt = `You are an Expert AI Implementation Strategist. The deal with "${selectedClient.name}" is Closed. Generate a "Client AI Training & Prompt Playbook".
       CLIENT CONTEXT:
-
       - Pain Points: ${selectedClient.cheatSheet?.painPoints?.join(', ') || 'N/A'}
-
       - Meeting Notes & Workflow Details: ${notesContext}
-
       OUTPUT INSTRUCTIONS:
-
-      Do NOT use Markdown formatting (no asterisks or hashes). Output clean, spaced plain text. Include EXACTLY these sections:
-
+      Do NOT use Markdown formatting. Output clean, spaced plain text. Include EXACTLY these sections:
       1. WORKFLOW & PROBLEM SOLVED
-
       2. TOKEN-SAVING & EFFICIENCY GUIDE
+      3. MASTER PROMPT TEMPLATES`;
 
-      3. MASTER PROMPT TEMPLATES
+      const result = await model.generateContent(prompt);
+      const pdfText = result.response.text();
 
+      const pageHeight = doc.internal.pageSize.height; 
 
-
-
-
-.`;
-
-    const completion = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
-      messages: [{ role: "user", content: prompt }]
-    });
-
-    const pdfText = completion.choices[0].message.content;
-    const doc = new jsPDF();
-    const pageHeight = doc.internal.pageSize.height; 
       const margin = 15;
+
       let y = 35; 
 
+
+
       doc.setFontSize(16);
+
       doc.setFont("helvetica", "bold");
+
       doc.text(`AI Workflow Playbook: ${selectedClient.name}`, margin, 20);
+
       
+
       doc.setFontSize(11);
+
       doc.setFont("helvetica", "normal");
+
       
+
       const splitText = doc.splitTextToSize(pdfText, 180); 
+
       for (let i = 0; i < splitText.length; i++) {
+
         if (y > pageHeight - 20) { doc.addPage(); y = 20; }
+
         doc.text(splitText[i], margin, y);
+
         y += 6; 
+
       }
+
       
+
       const safeName = selectedClient.name.replace(/\s+/g, '_');
-    doc.text(pdfText, 15, 35); 
-    doc.save(`${selectedClient.name.replace(/\s+/g, '_')}_AI_Playbook.pdf`);
-    
-    setChatMessages([...chatMessages, { sender: 'ai', text: "✅ Playbook generated." }]);
-  } catch (error) { console.error(error); alert("PDF Generation failed."); }
-  setIsDrafting(false);
-};
+      const doc = new jsPDF();
+      doc.text(pdfText, 15, 35); // Example usage
+      doc.save(`${selectedClient.name.replace(/\s+/g, '_')}_AI_Playbook.pdf`);
+
+      setChatMessages([...chatMessages, { sender: 'ai', text: `✅ I have generated the custom AI Training Playbook for ${selectedClient.name}.` }]);
+    } catch (error) { 
+      console.error("Error generating PDF:", error); 
+    }
+    setIsDrafting(false);
+  };
 
   const handleAudioUpload = async (e) => {
     const file = e.target.files[0];
@@ -384,24 +401,7 @@ const testConnection = async () => {
     }
   };
 
-  const handleSummarizeTranscript = async (e) => {
-  e.preventDefault();
-  if (!newNote.trim()) return;
-  setIsSummarizing(true);
-  try {
-    const completion = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
-      messages: [{ role: "user", content: `Summarize this meeting transcript into 3 actionable bullets: ${newNote}` }]
-    });
-    
-    await updateDoc(doc(db, 'clients', selectedClient.id), {
-      notes: arrayUnion({ text: `AI Summary:\n${completion.choices[0].message.content}`, date: new Date().toISOString(), author: 'AI Assistant' }),
-      activities: arrayUnion({ action: `${getCurrentUser()} summarized transcript`, timestamp: new Date().toISOString() })
-    });
-    setNewNote('');
-  } catch (error) { console.error(error); }
-  setIsSummarizing(false);
-};
+  
 
   const injectPrompt = (promptText) => {
     const finalPrompt = promptText.replace(/\[Client\]/g, selectedClient.name);

@@ -1,22 +1,15 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Bot, X, Send, Sparkles, Database, Loader2 } from 'lucide-react';
-import { GoogleGenerativeAI } from '@google/generative-ai';
-// --- 1. ADD FIREBASE IMPORTS FOR THE EXECUTOR ---
 import { db } from '../lib/firebase'; 
-import { getFunctions, httpsCallable } from 'firebase/functions';
 import { collection, addDoc, updateDoc, doc } from 'firebase/firestore';
-import OpenAI from 'openai';
-export default function ChatCopilot({ isOpen, onClose, activeView, realClients, myClients, myMasterTasks, allMeetings, hrNotifications, pipelineStats, userRole }) {
+
+export default function ChatCopilot({ isOpen, onClose, userRole }) {
   const [messages, setMessages] = useState([
     { 
       sender: 'ai', 
       text: 'System connected. I can analyze data or autonomously update your CRM. What do you need?' 
     }
   ]);
-  const openai = new OpenAI({
-  apiKey: import.meta.env.VITE_OPENAI_API_KEY,
-  dangerouslyAllowBrowser: true 
-});
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const messagesEndRef = useRef(null);
@@ -27,21 +20,17 @@ export default function ChatCopilot({ isOpen, onClose, activeView, realClients, 
 
   if (!isOpen) return null;
 
-  // --- 2. THE EXECUTOR FUNCTION ---
+  // --- EXECUTOR FUNCTION ---
   const executeAgentAction = async (parsedData) => {
     try {
       if (parsedData.action === 'CREATE_DEAL') {
-        // Creates a new deal in the database
         await addDoc(collection(db, 'clients'), parsedData.payload);
         return `✨ Done! I have successfully created the deal for **${parsedData.payload.name}**.`;
       } 
-      
       if (parsedData.action === 'UPDATE_STAGE') {
-        // Updates an existing deal using its specific database ID
         await updateDoc(doc(db, 'clients', parsedData.payload.id), { status: parsedData.payload.status });
         return `✨ Done! The deal has been moved to **${parsedData.payload.status}**.`;
       }
-
       return "⚠️ I understood the command, but I don't have the execution logic for that specific action yet.";
     } catch (error) {
       console.error("Executor Error:", error);
@@ -49,23 +38,48 @@ export default function ChatCopilot({ isOpen, onClose, activeView, realClients, 
     }
   };
 
-  const handleSend = async (messages) => {
-  const functions = getFunctions();
-  const aiProxy = httpsCallable(functions, 'aiProxy');
+  // --- SECURE PROXY HANDLER ---
+  const handleSend = async (e) => {
+    if (e) e.preventDefault();
+    if (!input.trim()) return;
 
-  try {
-    const result = await aiProxy({ messages });
-    return result.data.choices[0].message.content;
-  } catch (error) {
-    console.error("Error calling AI Proxy:", error);
-    throw error;
-  }
-};
+    const userQuery = input.trim();
+    setMessages(prev => [...prev, { sender: 'user', text: userQuery }]);
+    setInput('');
+    setIsTyping(true);
+
+    try {
+      // Point this to your actual Firebase Project ID
+      const response = await fetch('https://us-central1-YOUR_PROJECT_ID.cloudfunctions.net/aiProxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 
+          messages: [{ role: "user", content: userQuery }] 
+        })
+      });
+      
+      const data = await response.json();
+      
+      // Auto-parse JSON response if the AI returns an action
+      let responseText = data.choices[0].message.content;
+      try {
+        const parsed = JSON.parse(responseText);
+        if (parsed.action) {
+          responseText = await executeAgentAction(parsed);
+        }
+      } catch (e) { /* It's just normal text, ignore error */ }
+
+      setMessages(prev => [...prev, { sender: 'ai', text: responseText }]);
+    } catch (error) {
+      console.error("Connection Error:", error);
+      setMessages(prev => [...prev, { sender: 'ai', text: "⚠️ Connection error. Check console." }]);
+    } finally {
+      setIsTyping(false);
+    }
+  };
 
   return (
-    <div className="fixed bottom-24 right-8 z-50 w-96 h-[600px] bg-[#111522] border border-indigo-500/30 shadow-2xl shadow-indigo-900/20 rounded-2xl flex flex-col overflow-hidden animate-in slide-in-from-bottom-10 fade-in duration-300">
-      
-      {/* HEADER */}
+    <div className="fixed bottom-24 right-8 z-50 w-96 h-[600px] bg-[#111522] border border-indigo-500/30 shadow-2xl rounded-2xl flex flex-col overflow-hidden animate-in slide-in-from-bottom-10 fade-in duration-300">
       <div className="px-5 py-4 bg-gradient-to-r from-[#161B2C] to-[#111522] border-b border-gray-800 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 rounded-full bg-indigo-600/20 flex items-center justify-center text-indigo-400 border border-indigo-500/30">
@@ -83,18 +97,11 @@ export default function ChatCopilot({ isOpen, onClose, activeView, realClients, 
         </button>
       </div>
 
-      {/* CHAT AREA */}
       <div className="flex-1 overflow-y-auto p-5 space-y-4 custom-scrollbar bg-[#0B0F19]">
         {messages.map((msg, idx) => (
           <div key={idx} className={`flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}>
-            <div className={`max-w-[85%] p-3 rounded-xl text-sm leading-relaxed ${
-              msg.sender === 'user' 
-                ? 'bg-indigo-600 text-white rounded-tr-sm' 
-                : 'bg-[#1C2232] text-gray-200 border border-gray-800 rounded-tl-sm'
-            }`}>
-              {msg.sender === 'ai' && (
-                <Sparkles size={12} className="text-indigo-400 mb-1" />
-              )}
+            <div className={`max-w-[85%] p-3 rounded-xl text-sm leading-relaxed ${msg.sender === 'user' ? 'bg-indigo-600 text-white rounded-tr-sm' : 'bg-[#1C2232] text-gray-200 border border-gray-800 rounded-tl-sm'}`}>
+              {msg.sender === 'ai' && <Sparkles size={12} className="text-indigo-400 mb-1" />}
               <div dangerouslySetInnerHTML={{ __html: msg.text.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '<br/>') }} />
             </div>
           </div>
@@ -103,14 +110,13 @@ export default function ChatCopilot({ isOpen, onClose, activeView, realClients, 
           <div className="flex justify-start">
             <div className="bg-[#1C2232] border border-gray-800 p-3 rounded-xl rounded-tl-sm flex items-center gap-2">
               <Loader2 size={14} className="text-indigo-400 animate-spin" />
-              <span className="text-xs text-gray-400 font-medium">Processing command...</span>
+              <span className="text-xs text-gray-400 font-medium">Processing...</span>
             </div>
           </div>
         )}
         <div ref={messagesEndRef} />
       </div>
 
-      {/* INPUT AREA */}
       <div className="p-4 bg-[#111522] border-t border-gray-800 shrink-0">
         <form onSubmit={handleSend} className="relative">
           <input 

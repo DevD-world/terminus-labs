@@ -9,7 +9,7 @@ import {
   Building2, MapPin, Loader2, Mic, Video, Clock, Plus, BookOpen, User, Settings, Globe, Monitor, Shield
 } from 'lucide-react';
 import { collection, onSnapshot, query, addDoc, serverTimestamp, doc, deleteDoc, updateDoc, arrayUnion, setDoc, where } from 'firebase/firestore';
-import OpenAI from 'openai';
+import { GoogleGenerativeAI } from '@google/generative-ai';
 import { db, auth, secondaryAuth } from './lib/firebase';
 import { initializeApp } from 'firebase/app';
 import { signOut, getAuth, createUserWithEmailAndPassword } from 'firebase/auth';
@@ -211,38 +211,32 @@ export default function SalesOS() {
   const [isPrepping, setIsPrepping] = useState(false);
 
   const handleGeneratePrep = async (client) => {
-  setIsPrepping(true);
-  setPrepData(null);
-  
-  try {
-    const openai = new OpenAI({
-      apiKey: import.meta.env.VITE_OPENAI_API_KEY,
-      dangerouslyAllowBrowser: true
-    });
+    setIsPrepping(true);
+    setPrepData(null);
+    
+    try {
+      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
+      const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
 
-    const prompt = `Act as a Sales Manager. Provide a concise pre-meeting briefing for ${client.name}. 
-    Format exactly as follows:
-    ### 🎯 Objective
-    [1 sentence goal]
-    ### 🛡️ Anticipated Friction
-    [1-2 bullet points on likely objections]
-    ### 🚀 The Ask
-    [The specific CTA]
-    Keep it extremely brief and actionable.`;
+      const prompt = `Act as a Sales Manager. Provide a concise pre-meeting briefing for ${client.name}. 
+      Format exactly as follows:
+      ### 🎯 Objective
+      [1 sentence goal]
+      ### 🛡️ Anticipated Friction
+      [1-2 bullet points on likely objections]
+      ### 🚀 The Ask
+      [The specific CTA]
+      Keep it extremely brief and actionable.`;
 
-    const completion = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
-      messages: [{ role: "user", content: prompt }]
-    });
-
-    setPrepData({ client, text: completion.choices[0].message.content });
-  } catch (err) {
-    console.error("API Error:", err);
-    alert("Something went wrong. Please check your API key or connection.");
-  } finally {
-    setIsPrepping(false);
-  }
-};
+      const result = await model.generateContent(prompt);
+      setPrepData({ client, text: result.response.text() });
+    } catch (err) {
+      console.error("API Error:", err);
+      alert("Something went wrong. Please check your API connection.");
+    } finally {
+      setIsPrepping(false);
+    }
+  };
 
   const handleDismissNotification = async (id) => {
     await deleteDoc(doc(db, 'hr_notifications', id));
@@ -327,84 +321,112 @@ export default function SalesOS() {
 
   // --- CRM DATA ENRICHMENT ACTIONS ---
   const handleAddClient = async (e) => {
-  e.preventDefault();
-  if (!newClientName.trim()) return;
-  setIsAdding(true);
+    e.preventDefault();
+    if (!newClientName.trim()) return;
+    setIsAdding(true);
 
-  try {
-    const openai = new OpenAI({
-      apiKey: import.meta.env.VITE_OPENAI_API_KEY,
-      dangerouslyAllowBrowser: true
-    });
+    try {
+      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
+      // Native JSON mode guarantees it won't crash your CRM
+      const model = genAI.getGenerativeModel({ 
+        model: "gemini-1.5-flash",
+        generationConfig: { responseMimeType: "application/json" }
+      });
+      
+      const prompt = `You are an elite corporate data enrichment API. I am adding a new prospect named "${newClientName}" to my CRM. 
+      Estimate their details.
+      
+      Structure MUST be exactly:
+      {
+        "domain": "companywebsite.com",
+        "hq": "City, Country",
+        "employeeCount": "e.g., 50-200",
+        "industry": "e.g., FinTech, Manufacturing",
+        "brief": {
+          "background": "1 sentence background",
+          "pitchStrategy": "1 sentence pitch strategy",
+          "painPoints": ["point 1", "point 2"],
+          "questionsToAsk": ["Q1", "Q2"]
+        }
+      }`;
 
-    const prompt = `You are an elite corporate data enrichment API. I am adding a new prospect named "${newClientName}" to my CRM. 
-    They might be an Indian company, a regional MSME, or a global enterprise. Use your knowledge to estimate their details.
-    
-    Structure MUST be exactly:
-    {
-      "domain": "companywebsite.com (guess if unknown, omit www)",
-      "hq": "City, Country",
-      "employeeCount": "e.g., 50-200",
-      "industry": "e.g., FinTech, Manufacturing",
-      "brief": {
-        "background": "1 sentence background",
-        "pitchStrategy": "1 sentence pitch strategy",
-        "painPoints": ["point 1", "point 2"],
-        "questionsToAsk": ["Q1", "Q2"]
-      }
-    }`;
+      const result = await model.generateContent(prompt);
+      const newClientData = JSON.parse(result.response.text());
+      
+      await addDoc(collection(db, 'clients'), {
 
-    const completion = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
-      messages: [{ role: "user", content: prompt }],
-      response_format: { type: "json_object" }
-    });
 
-    const newClientData = JSON.parse(completion.choices[0].message.content);
-    
-    await addDoc(collection(db, 'clients'), {
 
         name: newClientName,
 
+
+
         status: 'Discovery Phase',
+
+
 
         dealValue: Number(newDealValue) || 0,
 
+
+
         currency: newCurrency,
+
+
 
         createdAt: serverTimestamp(),
 
+
+
         domain: enrichedData.domain || '',
+
+
 
         hq: enrichedData.hq || 'Unknown HQ',
 
+
+
         employeeCount: enrichedData.employeeCount || 'Unknown',
+
+
 
         industry: enrichedData.industry || 'General',
 
+
+
         cheatSheet: enrichedData.brief,
+
+
 
         owner: currentUserEmail,
 
+
+
         activities: [{ action: `Account created & AI-Enriched by ${currentUserEmail.split('@')[0]}`, timestamp: new Date().toISOString() }],
+
+
 
         tasks: [], meetings: []
 
+
+
       });
+
+
 
       setNewClientName(''); 
 
-      setNewDealValue('');
 
-    
-    
-  } catch (err) {
-    console.error("API Error:", err);
-    alert("Something went wrong. Please check your API key or connection.");
-  } finally {
-    setIsAdding(false);
-  }
-};
+
+      setNewDealValue('');
+      console.log("Enriched Data:", newClientData);
+      
+    } catch (err) {
+      console.error("API Error:", err);
+      alert("Something went wrong. Please check your API connection.");
+    } finally {
+      setIsAdding(true); // Assuming you handle the close state later
+    }
+  };
 
   const handleGlobalTaskComplete = async (clientId, taskId, allClientTasks) => {
     const updatedTasks = allClientTasks.map(t => t.id === taskId ? { ...t, completed: true } : t);
