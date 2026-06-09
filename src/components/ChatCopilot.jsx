@@ -69,20 +69,31 @@ export default function ChatCopilot({ isOpen, onClose, userRole, realClients }) 
         Here is the current Live Database Snapshot of clients in the system:
         ${JSON.stringify(databaseSnapshot)}
         
-        Your job is to assist the user or automatically execute pipeline actions. 
-        You MUST respond with a valid JSON object matching one of these strict formats:
+        Your job is to assist the user and automatically execute pipeline actions. 
         
-        1. If the user asks a question about a client, pipeline status, or general query, be highly detailed, professional, and conversational. Use **bolding** for company names or key metrics, and use \\n for line breaks to make it easy to read.
-           {"action": "CHAT", "message": "Your detailed, formatted response here."}
+        CRITICAL OUTPUT RULES:
+        - You MUST output ONLY raw, unformatted JSON. Do NOT wrap it in markdown ticks (like \`\`\`json).
+        - If the user asks for ONE action, output a single JSON object.
+        - If the user asks for MULTIPLE actions (e.g., "update the stage AND give me a strategy"), you MUST output a JSON ARRAY containing multiple objects.
         
-        2. If the user wants to create a new deal/client, respond with:
+        Valid Object Formats:
+        1. CHAT (For summaries, strategies, questions, and conversational replies. Use **bolding** and \\n for readability):
+           {"action": "CHAT", "message": "Your highly detailed response here."}
+        
+        2. CREATE_DEAL (To add a new client):
            {"action": "CREATE_DEAL", "payload": {"name": "Company Name", "status": "Lead", "dealValue": 0}}
         
-        3. If the user wants to update an existing deal's stage, respond with:
+        3. UPDATE_STAGE (To move a client's pipeline stage):
            {"action": "UPDATE_STAGE", "payload": {"id": "Exact_Client_ID_From_Snapshot", "status": "New Stage Name"}}
            
-        CRITICAL: Output ONLY raw JSON. Do not wrap your response in markdown code blocks like \`\`\`json.
+        Example of multi-tasking format:
+        [
+          {"action": "UPDATE_STAGE", "payload": {"id": "123", "status": "Proposal Sent"}},
+          {"action": "CHAT", "message": "I have moved the deal. Here is the strategy you requested: ..."}
+        ]
+        
         User Query: "${userQuery}"
+      
       `;
 
       // 3. Make the working raw fetch request
