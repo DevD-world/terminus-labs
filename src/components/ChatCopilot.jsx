@@ -5,13 +5,7 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 import { db } from '../lib/firebase'; 
 import { collection, addDoc, updateDoc, doc } from 'firebase/firestore';
 
-export default function ChatCopilot({ 
-  isOpen, 
-  onClose, 
-  userRole,
-  realClients = [], 
-  pipelineStats = {} 
-}) {
+export default function ChatCopilot({ isOpen, onClose, activeView, realClients, myClients, myMasterTasks, allMeetings, hrNotifications, pipelineStats, userRole }) {
   const [messages, setMessages] = useState([
     { 
       sender: 'ai', 

@@ -20,7 +20,7 @@ import ProfileSettings from './components/ProfileSettings';
 import GrantAccessModal from './components/GrantAccessModal';
 
 export default function SalesOS() {
-  console.log("MY API KEY IS:", import.meta.env.VITE_GEMINI_API_KEY);
+  
   const selectedClient = useStore((state) => state.selectedClient);
   const setSelectedClient = useStore((state) => state.setSelectedClient);
 
