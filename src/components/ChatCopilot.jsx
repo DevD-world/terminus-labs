@@ -120,40 +120,44 @@ export default function ChatCopilot({ isOpen, onClose, userRole, realClients }) 
       const data = await response.json();
       const responseText = data.candidates[0].content.parts[0].text;
 
-      // 1. Strip out those annoying markdown blocks if the AI sneaks them in
-      const cleanedText = responseText.replace(/```json/gi, '').replace(/```/g, '').trim();
+      // 1. Strip out those annoying markdown blocks
+      let cleanedText = responseText.replace(/```json/gi, '').replace(/```/g, '').trim();
+
+      // 2. THE AUTO-FIX: If Gemini forgets the array brackets, force it into a valid JSON Array
+      cleanedText = cleanedText.replace(/}\s*\{/g, '},{');
+      if (cleanedText.includes('},{') && !cleanedText.startsWith('[')) {
+        cleanedText = `[${cleanedText}]`;
+      }
 
       let finalMessage = "";
       try {
         const aiResponse = JSON.parse(cleanedText);
         
-        // 2. Handle the "Overachiever" scenario: AI sends an Array (Update + Chat)
+        // 3. Handle the Array (Multi-tasking)
         if (Array.isArray(aiResponse)) {
           let chatText = "";
           for (const item of aiResponse) {
             if (item.action === "CHAT") {
               chatText = item.message;
             } else {
-              // Actually execute the database update!
+              // Execute the database update
               await executeAgentAction(item);
             }
           }
           finalMessage = chatText || "✅ Database updated successfully.";
         } 
-        // 3. Handle the standard scenario: AI sends a single object
+        // 4. Handle a single object
         else {
           if (aiResponse.action === "CHAT") {
             finalMessage = aiResponse.message;
           } else {
-            // Execute the single action
             const actionResult = await executeAgentAction(aiResponse);
             finalMessage = typeof actionResult === 'string' ? actionResult : "✅ Action completed.";
           }
         }
       } catch (parseError) {
-        console.error("JSON Parse Error:", parseError);
-        // If it totally fails, at least show the clean text without crashing
-        finalMessage = cleanedText; 
+        console.error("JSON Parse Error:", parseError, "Raw Text:", cleanedText);
+        finalMessage = responseText; 
       }
 
       setMessages(prev => [...prev, { sender: 'ai', text: finalMessage }]);
