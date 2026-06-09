@@ -48,132 +48,14 @@ export default function ChatCopilot({ isOpen, onClose, activeView, realClients, 
     }
   };
 
-  const handleSend = async (e) => {
-    e.preventDefault();
-    if (!input.trim()) return;
-
-    const userQuery = input.trim();
-    setMessages(prev => [...prev, { sender: 'user', text: userQuery }]);
-    setInput('');
-    setIsTyping(true);
-
-    try {
-      const databaseSnapshot = realClients.map(c => ({
-        id: c.id,
-        Company: c.name,
-        Stage: c.status,
-        Value: `${c.currency || 'USD'} ${c.dealValue || 0}`,
-        Owner: c.owner ? c.owner.split('@')[0] : 'Unassigned',
-      }));
-
-      // Initialize OpenAI (Ensure you have 'openai' installed)
-      const openai = new OpenAI({
-        apiKey: import.meta.env.VITE_OPENAI_API_KEY,
-        dangerouslyAllowBrowser: true 
-      });
-
-      const systemPrompt = `You are SalesOS Copilot, an autonomous AI agent embedded in an enterprise CRM.
-
-        You have direct, real-time access to the live CRM database. 
-
-
-
-        CURRENT USER ROLE: "${userRole}"
-
-        
-
-        LIVE CRM DATABASE:
-
-        ${JSON.stringify(databaseSnapshot)}
-
-
-
-        USER PROMPT: "${userQuery}"
-
-
-
-        INSTRUCTIONS:
-
-        1. If the user asks a general question or needs analysis, answer normally using text and bullet points.
-
-        2. SECURITY PROTOCOL: Only users with the role of "admin", "founder", or "co-founder" are allowed to CREATE or UPDATE deals. 
-
-        3. If the CURRENT USER ROLE is not authorized and they ask you to perform an action, politely refuse and state that they do not have sufficient clearance. Do not output JSON.
-
-        4. AGENT MODE: If the user IS authorized and commands an action, output ONLY a raw JSON object matching the exact schemas below. Include an aiBrief and painPoints when creating a deal.
-
-        
-
-        JSON SCHEMA FOR CREATING A DEAL:
-
-        {
-
-          "action": "CREATE_DEAL",
-
-          "payload": { 
-
-            "name": "Company Name", 
-
-            "status": "Discovery Phase", 
-
-            "dealValue": 100000,
-
-            "assignedEmployees": [],
-
-            "cheatSheet": {
-
-              "aiBrief": "A 2-sentence strategic analysis of the company's business model and why they need our services.",
-
-              "painPoints": ["Potential operational bottleneck", "Scaling challenge", "Cost inefficiency"]
-
-            }
-
-          }
-
-        }
-
-
-
-        JSON SCHEMA FOR UPDATING A DEAL STAGE:
-
-        {
-
-          "action": "UPDATE_STAGE",
-
-          "payload": { "id": "Exact_Database_ID_From_Snapshot", "status": "New Stage Name" }
-
-        }
-
-      `;
-
-      const completion = await openai.chat.completions.create({
-        model: "gpt-4o-mini",
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userQuery }
-        ],
-        response_format: { type: "json_object" }
-      });
-
-      const aiResponse = JSON.parse(completion.choices[0].message.content);
-
-      let executedMessage = null;
-      if (aiResponse.action) {
-        executedMessage = await executeAgentAction(aiResponse);
-      }
-
-      setMessages(prev => [...prev, { 
-        sender: 'ai', 
-        text: executedMessage || aiResponse.message || "I've processed your request." 
-      }]);
-
-    } catch (error) {
-      console.error("Agent Error:", error);
-      setMessages(prev => [...prev, { sender: 'ai', text: `⚠️ API Error: ${error.message}` }]);
-    } finally {
-      setIsTyping(false);
-    }
-  };
+  const handleSend = async (messages) => {
+  const response = await fetch('/api/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages })
+  });
+  return await response.json();
+};
 
   return (
     <div className="fixed bottom-24 right-8 z-50 w-96 h-[600px] bg-[#111522] border border-indigo-500/30 shadow-2xl shadow-indigo-900/20 rounded-2xl flex flex-col overflow-hidden animate-in slide-in-from-bottom-10 fade-in duration-300">
