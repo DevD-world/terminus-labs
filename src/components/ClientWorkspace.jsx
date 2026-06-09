@@ -19,8 +19,20 @@ import { generateQuoteDocx, generatePitchPptx } from '../lib/DocumentGenerator';
 export default function ClientWorkspace({ onBack }) {
   const openai = new OpenAI({
   apiKey: import.meta.env.VITE_OPENAI_API_KEY,
-  dangerouslyAllowBrowser: true 
+  
 });
+  // Test if your browser can talk to the internet
+const testConnection = async () => {
+  try {
+    const response = await fetch('https://api.openai.com/v1/models', {
+      method: 'GET',
+      headers: { 'Authorization': `Bearer ${import.meta.env.VITE_OPENAI_API_KEY}` }
+    });
+    console.log("Connection Test Status:", response.status);
+  } catch (err) {
+    console.error("Browser is blocking the request:", err);
+  }
+};
   const selectedClient = useStore((state) => state.selectedClient);
   const setSelectedClient = useStore((state) => state.setSelectedClient);
   const chatMessages = useStore((state) => state.chatMessages);
