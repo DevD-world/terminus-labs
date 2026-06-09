@@ -4,7 +4,7 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 // --- 1. ADD FIREBASE IMPORTS FOR THE EXECUTOR ---
 import { db } from '../lib/firebase'; 
 import { collection, addDoc, updateDoc, doc } from 'firebase/firestore';
-
+import OpenAI from 'openai';
 export default function ChatCopilot({ isOpen, onClose, activeView, realClients, myClients, myMasterTasks, allMeetings, hrNotifications, pipelineStats, userRole }) {
   const [messages, setMessages] = useState([
     { 
@@ -12,6 +12,10 @@ export default function ChatCopilot({ isOpen, onClose, activeView, realClients, 
       text: 'System connected. I can analyze data or autonomously update your CRM. What do you need?' 
     }
   ]);
+  const openai = new OpenAI({
+  apiKey: import.meta.env.VITE_OPENAI_API_KEY,
+  dangerouslyAllowBrowser: true 
+});
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const messagesEndRef = useRef(null);
@@ -54,87 +58,118 @@ export default function ChatCopilot({ isOpen, onClose, activeView, realClients, 
     setIsTyping(true);
 
     try {
-      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
-      const model = genAI.getGenerativeModel({ model: "gemini-3.5-flash" }); // Using 1.5-flash for better JSON handling
-
-      // --- 3. DATABASE COMPRESSION WITH ID INJECTION ---
       const databaseSnapshot = realClients.map(c => ({
-        id: c.id, // CRITICAL: Gemini needs this to perform updates!
+        id: c.id,
         Company: c.name,
         Stage: c.status,
         Value: `${c.currency || 'USD'} ${c.dealValue || 0}`,
         Owner: c.owner ? c.owner.split('@')[0] : 'Unassigned',
       }));
 
-      // --- 4. THE AGENT SYSTEM PROMPT ---
-      const systemPrompt = `
-        You are SalesOS Copilot, an autonomous AI agent embedded in an enterprise CRM.
+      // Initialize OpenAI (Ensure you have 'openai' installed)
+      const openai = new OpenAI({
+        apiKey: import.meta.env.VITE_OPENAI_API_KEY,
+        dangerouslyAllowBrowser: true 
+      });
+
+      const systemPrompt = `You are SalesOS Copilot, an autonomous AI agent embedded in an enterprise CRM.
+
         You have direct, real-time access to the live CRM database. 
 
+
+
         CURRENT USER ROLE: "${userRole}"
+
         
+
         LIVE CRM DATABASE:
+
         ${JSON.stringify(databaseSnapshot)}
+
+
 
         USER PROMPT: "${userQuery}"
 
+
+
         INSTRUCTIONS:
+
         1. If the user asks a general question or needs analysis, answer normally using text and bullet points.
+
         2. SECURITY PROTOCOL: Only users with the role of "admin", "founder", or "co-founder" are allowed to CREATE or UPDATE deals. 
+
         3. If the CURRENT USER ROLE is not authorized and they ask you to perform an action, politely refuse and state that they do not have sufficient clearance. Do not output JSON.
+
         4. AGENT MODE: If the user IS authorized and commands an action, output ONLY a raw JSON object matching the exact schemas below. Include an aiBrief and painPoints when creating a deal.
+
         
+
         JSON SCHEMA FOR CREATING A DEAL:
+
         {
+
           "action": "CREATE_DEAL",
+
           "payload": { 
+
             "name": "Company Name", 
+
             "status": "Discovery Phase", 
+
             "dealValue": 100000,
+
             "assignedEmployees": [],
+
             "cheatSheet": {
+
               "aiBrief": "A 2-sentence strategic analysis of the company's business model and why they need our services.",
+
               "painPoints": ["Potential operational bottleneck", "Scaling challenge", "Cost inefficiency"]
+
             }
+
           }
+
         }
+
+
 
         JSON SCHEMA FOR UPDATING A DEAL STAGE:
+
         {
+
           "action": "UPDATE_STAGE",
+
           "payload": { "id": "Exact_Database_ID_From_Snapshot", "status": "New Stage Name" }
+
         }
+
       `;
 
-      const result = await model.generateContent(systemPrompt);
-      const aiResponse = result.response.text();
+      const completion = await openai.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userQuery }
+        ],
+        response_format: { type: "json_object" }
+      });
 
-      // --- 5. THE INTERCEPTOR ---
+      const aiResponse = JSON.parse(completion.choices[0].message.content);
+
       let executedMessage = null;
-      try {
-        // Scan the AI's response to see if it outputted JSON
-        const jsonMatch = aiResponse.match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-          const parsedAction = JSON.parse(jsonMatch[0]);
-          if (parsedAction.action) {
-            // It's a command! Run the executor instead of showing the JSON.
-            executedMessage = await executeAgentAction(parsedAction);
-          }
-        }
-      } catch (parseError) {
-        // Not valid JSON, which means it's just normal chat text. Proceed as usual.
+      if (aiResponse.action) {
+        executedMessage = await executeAgentAction(aiResponse);
       }
 
-      // If the executor ran, show the success message. Otherwise, show the normal chat response.
       setMessages(prev => [...prev, { 
         sender: 'ai', 
-        text: '⚠️ API Error: ${error.message}',
-        text: executedMessage || aiResponse 
+        text: executedMessage || aiResponse.message || "I've processed your request." 
       }]);
 
     } catch (error) {
-      console.error(error);
-      setMessages(prev => [...prev, { sender: 'ai', text: 'Error connecting to the neural database. Please check your API key.' }]);
+      console.error("Agent Error:", error);
+      setMessages(prev => [...prev, { sender: 'ai', text: `⚠️ API Error: ${error.message}` }]);
     } finally {
       setIsTyping(false);
     }

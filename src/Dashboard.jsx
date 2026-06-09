@@ -9,7 +9,7 @@ import {
   Building2, MapPin, Loader2, Mic, Video, Clock, Plus, BookOpen, User, Settings, Globe, Monitor, Shield
 } from 'lucide-react';
 import { collection, onSnapshot, query, addDoc, serverTimestamp, doc, deleteDoc, updateDoc, arrayUnion, setDoc, where } from 'firebase/firestore';
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import OpenAI from 'openai';
 import { db, auth, secondaryAuth } from './lib/firebase';
 import { initializeApp } from 'firebase/app';
 import { signOut, getAuth, createUserWithEmailAndPassword } from 'firebase/auth';
@@ -20,6 +20,10 @@ import ProfileSettings from './components/ProfileSettings';
 import GrantAccessModal from './components/GrantAccessModal';
 
 export default function SalesOS() {
+  const openai = new OpenAI({
+  apiKey: import.meta.env.VITE_OPENAI_API_KEY,
+  dangerouslyAllowBrowser: true
+});
   
   const selectedClient = useStore((state) => state.selectedClient);
   const setSelectedClient = useStore((state) => state.setSelectedClient);
@@ -207,36 +211,38 @@ export default function SalesOS() {
   const [isPrepping, setIsPrepping] = useState(false);
 
   const handleGeneratePrep = async (client) => {
-    setIsPrepping(true);
-    setPrepData(null);
-    
-    try {
-      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
-      const model = genAI.getGenerativeModel({ model: "gemini-3.5-flash" });
+  setIsPrepping(true);
+  setPrepData(null);
+  
+  try {
+    const openai = new OpenAI({
+      apiKey: import.meta.env.VITE_OPENAI_API_KEY,
+      dangerouslyAllowBrowser: true
+    });
 
-      const prompt = `Act as a Sales Manager. Provide a concise pre-meeting briefing for ${client.name}. 
-      Format exactly as follows:
-      ### 🎯 Objective
-      [1 sentence goal]
-      ### 🛡️ Anticipated Friction
-      [1-2 bullet points on likely objections]
-      ### 🚀 The Ask
-      [The specific CTA]
-      Keep it extremely brief and actionable.`;
+    const prompt = `Act as a Sales Manager. Provide a concise pre-meeting briefing for ${client.name}. 
+    Format exactly as follows:
+    ### 🎯 Objective
+    [1 sentence goal]
+    ### 🛡️ Anticipated Friction
+    [1-2 bullet points on likely objections]
+    ### 🚀 The Ask
+    [The specific CTA]
+    Keep it extremely brief and actionable.`;
 
-      const result = await model.generateContent(prompt);
-      setPrepData({ client, text: result.response.text() });
-    } catch (err) {
-      console.error("API Error:", err);
-      if (err.message.includes("429")) {
-        alert("Quota Exceeded: You've hit your daily limit for AI requests (20/day). Please wait 24 hours or upgrade your billing plan.");
-      } else {
-        alert("Something went wrong. Please check your API key or connection.");
-      }
-    } finally {
-      setIsPrepping(false);
-    }
-  };
+    const completion = await openai.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: prompt }]
+    });
+
+    setPrepData({ client, text: completion.choices[0].message.content });
+  } catch (err) {
+    console.error("API Error:", err);
+    alert("Something went wrong. Please check your API key or connection.");
+  } finally {
+    setIsPrepping(false);
+  }
+};
 
   const handleDismissNotification = async (id) => {
     await deleteDoc(doc(db, 'hr_notifications', id));
@@ -321,55 +327,84 @@ export default function SalesOS() {
 
   // --- CRM DATA ENRICHMENT ACTIONS ---
   const handleAddClient = async (e) => {
-    e.preventDefault();
-    if (!newClientName.trim()) return;
-    setIsAdding(true);
-    try {
-      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
-      const model = genAI.getGenerativeModel({ model: "gemini-3.5-flash" });
-      
-      const prompt = `You are an elite corporate data enrichment API. I am adding a new prospect named "${newClientName}" to my CRM. 
-      They might be an Indian company, a regional MSME, or a global enterprise. Use your knowledge to estimate their details.
-      
-      Return ONLY a valid, raw JSON object. Do not use markdown blocks (\`\`\`json).
-      Structure MUST be exactly:
-      {
-        "domain": "companywebsite.com (guess if unknown, omit www)",
-        "hq": "City, Country",
-        "employeeCount": "e.g., 50-200",
-        "industry": "e.g., FinTech, Manufacturing",
-        "brief": {
-          "background": "1 sentence background",
-          "pitchStrategy": "1 sentence pitch strategy",
-          "painPoints": ["point 1", "point 2"],
-          "questionsToAsk": ["Q1", "Q2"]
-        }
-      }`;
+  e.preventDefault();
+  if (!newClientName.trim()) return;
+  setIsAdding(true);
 
-      const result = await model.generateContent(prompt);
-      let responseText = result.response.text().replace(/```json/gi, "").replace(/```/g, "").trim();
-      const enrichedData = JSON.parse(responseText);
-      
-      await addDoc(collection(db, 'clients'), {
+  try {
+    const openai = new OpenAI({
+      apiKey: import.meta.env.VITE_OPENAI_API_KEY,
+      dangerouslyAllowBrowser: true
+    });
+
+    const prompt = `You are an elite corporate data enrichment API. I am adding a new prospect named "${newClientName}" to my CRM. 
+    They might be an Indian company, a regional MSME, or a global enterprise. Use your knowledge to estimate their details.
+    
+    Structure MUST be exactly:
+    {
+      "domain": "companywebsite.com (guess if unknown, omit www)",
+      "hq": "City, Country",
+      "employeeCount": "e.g., 50-200",
+      "industry": "e.g., FinTech, Manufacturing",
+      "brief": {
+        "background": "1 sentence background",
+        "pitchStrategy": "1 sentence pitch strategy",
+        "painPoints": ["point 1", "point 2"],
+        "questionsToAsk": ["Q1", "Q2"]
+      }
+    }`;
+
+    const completion = await openai.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: prompt }],
+      response_format: { type: "json_object" }
+    });
+
+    const newClientData = JSON.parse(completion.choices[0].message.content);
+    
+    await addDoc(collection(db, 'clients'), {
+
         name: newClientName,
+
         status: 'Discovery Phase',
+
         dealValue: Number(newDealValue) || 0,
+
         currency: newCurrency,
+
         createdAt: serverTimestamp(),
+
         domain: enrichedData.domain || '',
+
         hq: enrichedData.hq || 'Unknown HQ',
+
         employeeCount: enrichedData.employeeCount || 'Unknown',
+
         industry: enrichedData.industry || 'General',
+
         cheatSheet: enrichedData.brief,
+
         owner: currentUserEmail,
+
         activities: [{ action: `Account created & AI-Enriched by ${currentUserEmail.split('@')[0]}`, timestamp: new Date().toISOString() }],
+
         tasks: [], meetings: []
+
       });
+
       setNewClientName(''); 
+
       setNewDealValue('');
-    } catch (error) { console.error("Enrichment Failed:", error); }
+
+    
+    
+  } catch (err) {
+    console.error("API Error:", err);
+    alert("Something went wrong. Please check your API key or connection.");
+  } finally {
     setIsAdding(false);
-  };
+  }
+};
 
   const handleGlobalTaskComplete = async (clientId, taskId, allClientTasks) => {
     const updatedTasks = allClientTasks.map(t => t.id === taskId ? { ...t, completed: true } : t);
@@ -388,7 +423,7 @@ export default function SalesOS() {
   // --- ZAPIER-STYLE AUTOMATION ENGINE ---
   const runProposalAutomation = async (client) => {
     try {
-      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
+      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_OPENAI_API_KEY);
       const model = genAI.getGenerativeModel({ model: "gemini-3.5-flash" });
       const painPoints = client.cheatSheet?.painPoints?.join(', ') || 'improving current workflows';
       
