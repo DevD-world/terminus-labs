@@ -179,7 +179,7 @@ export default function ClientWorkspace({ onBack }) {
     try {
       const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
       const model = genAI.getGenerativeModel({ 
-        model: "gemini-1.5-flash",
+        model: "gemini-3.5-flash",
         generationConfig: { responseMimeType: "application/json" }
       });
 
@@ -203,7 +203,7 @@ export default function ClientWorkspace({ onBack }) {
     setIsSummarizing(true);
     try {
       const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
-      const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
+      const model = genAI.getGenerativeModel({ model: "gemini-3.5-flash" });
       
       const result = await model.generateContent(`Summarize this messy meeting transcript into 3 short, actionable bullet points: ${newNote}`);
       
@@ -222,7 +222,7 @@ export default function ClientWorkspace({ onBack }) {
     setIsDrafting(true);
     try {
       const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
-      const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
+      const model = genAI.getGenerativeModel({ model: "gemini-3.5-flash" });
       const notesContext = selectedClient.notes?.map(n => n.text).join(' | ') || 'No specific workflow notes logged yet.';
 
       const prompt = `You are an Expert AI Implementation Strategist. The deal with "${selectedClient.name}" is Closed. Generate a "Client AI Training & Prompt Playbook".
@@ -329,7 +329,7 @@ export default function ClientWorkspace({ onBack }) {
   const handleDraftEmail = async (clientData) => {
     try {
       const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
-      const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
+      const model = genAI.getGenerativeModel({ model: "gemini-3.5-flash" });
 
       const safeNotes = clientData.notes || 'No specific notes logged yet.';
       const prompt = `You are a professional sales assistant. Draft a short, warm follow-up email for ${clientData.name} based on these notes: ${safeNotes}`;
@@ -383,7 +383,7 @@ export default function ClientWorkspace({ onBack }) {
     try {
       const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
       const model = genAI.getGenerativeModel({ 
-        model: "gemini-1.5-flash",
+        model: "gemini-3.5-flash",
         generationConfig: { responseMimeType: "application/json" }
       });
 

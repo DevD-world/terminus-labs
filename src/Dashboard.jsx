@@ -213,7 +213,7 @@ export default function SalesOS() {
     
     try {
       const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
-      const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
+      const model = genAI.getGenerativeModel({ model: "gemini-3.5-flash" });
 
       const prompt = `Act as a Sales Manager. Provide a concise pre-meeting briefing for ${client.name}. 
       Format exactly as follows:
@@ -326,7 +326,7 @@ export default function SalesOS() {
       const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
       // Native JSON mode guarantees it won't crash your CRM
       const model = genAI.getGenerativeModel({ 
-        model: "gemini-1.5-flash",
+        model: "gemini-3.5-flash",
         generationConfig: { responseMimeType: "application/json" }
       });
       
@@ -442,7 +442,7 @@ export default function SalesOS() {
   // --- ZAPIER-STYLE AUTOMATION ENGINE ---
   const runProposalAutomation = async (client) => {
     try {
-      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_OPENAI_API_KEY);
+      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
       const model = genAI.getGenerativeModel({ model: "gemini-3.5-flash" });
       const painPoints = client.cheatSheet?.painPoints?.join(', ') || 'improving current workflows';
       
