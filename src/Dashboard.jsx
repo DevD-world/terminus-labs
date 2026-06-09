@@ -212,7 +212,7 @@ export default function SalesOS() {
     
     try {
       const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
-      const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+      const model = genAI.getGenerativeModel({ model: "gemini-3.5-flash" });
 
       const prompt = `Act as a Sales Manager. Provide a concise pre-meeting briefing for ${client.name}. 
       Format exactly as follows:
@@ -326,7 +326,7 @@ export default function SalesOS() {
     setIsAdding(true);
     try {
       const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
-      const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+      const model = genAI.getGenerativeModel({ model: "gemini-3.5-flash" });
       
       const prompt = `You are an elite corporate data enrichment API. I am adding a new prospect named "${newClientName}" to my CRM. 
       They might be an Indian company, a regional MSME, or a global enterprise. Use your knowledge to estimate their details.
@@ -389,7 +389,7 @@ export default function SalesOS() {
   const runProposalAutomation = async (client) => {
     try {
       const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
-      const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+      const model = genAI.getGenerativeModel({ model: "gemini-3.5-flash" });
       const painPoints = client.cheatSheet?.painPoints?.join(', ') || 'improving current workflows';
       
       const prompt = `You are an elite enterprise software sales rep. You just moved the deal with "${client.name}" to the "Proposal Sent" phase.
@@ -504,7 +504,7 @@ export default function SalesOS() {
       reader.onloadend = async () => {
         const base64Audio = reader.result.split(',')[1];
         const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
-        const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+        const model = genAI.getGenerativeModel({ model: "gemini-3.5-flash" });
 
         const prompt = `You are an AI CRM administrator. Listen to the sales rep's voice command.
         Extract their intent and return ONLY a raw JSON object (no markdown blocks or backticks).
