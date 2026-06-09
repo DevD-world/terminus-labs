@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Bot, X, Send, Sparkles, Database, Loader2 } from 'lucide-react';
 import { db } from '../lib/firebase'; 
 import { collection, addDoc, updateDoc, doc } from 'firebase/firestore';
-
+import { GoogleGenerativeAI } from "@google/generative-ai";
 export default function ChatCopilot({ isOpen, onClose, userRole }) {
   const [messages, setMessages] = useState([
     { 
