@@ -40,7 +40,7 @@ export default function ChatCopilot({ isOpen, onClose, userRole }) {
 
   // --- SECURE PROXY HANDLER ---
   const handleSend = async (e) => {
-    if (e) e.preventDefault();
+    e.preventDefault(); 
     if (!input.trim()) return;
 
     const userQuery = input.trim();
@@ -49,30 +49,17 @@ export default function ChatCopilot({ isOpen, onClose, userRole }) {
     setIsTyping(true);
 
     try {
-      // Point this to your actual Firebase Project ID
-      const response = await fetch('https://us-central1-YOUR_PROJECT_ID.cloudfunctions.net/aiProxy', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          messages: [{ role: "user", content: userQuery }] 
-        })
-      });
-      
-      const data = await response.json();
-      
-      // Auto-parse JSON response if the AI returns an action
-      let responseText = data.choices[0].message.content;
-      try {
-        const parsed = JSON.parse(responseText);
-        if (parsed.action) {
-          responseText = await executeAgentAction(parsed);
-        }
-      } catch (e) { /* It's just normal text, ignore error */ }
+      // THIS CALLS GOOGLE DIRECTLY, NO CORS, NO PROXY
+      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
+      const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
 
-      setMessages(prev => [...prev, { sender: 'ai', text: responseText }]);
+      const result = await model.generateContent(userQuery);
+      const aiResponse = result.response.text();
+
+      setMessages(prev => [...prev, { sender: 'ai', text: aiResponse }]);
     } catch (error) {
-      console.error("Connection Error:", error);
-      setMessages(prev => [...prev, { sender: 'ai', text: "⚠️ Connection error. Check console." }]);
+      console.error("Gemini Error:", error);
+      setMessages(prev => [...prev, { sender: 'ai', text: "⚠️ Connection error." }]);
     } finally {
       setIsTyping(false);
     }
