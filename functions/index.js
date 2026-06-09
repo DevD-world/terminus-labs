@@ -105,3 +105,33 @@ exports.hrSystemWebhook = functions.https.onRequest(async (req, res) => {
 
   return res.status(400).send('Invalid action type.');
 });
+
+// ----------------------------------------------------------------------
+// 3. AI AGENT PROXY (Prevents CORS and hides API Key)
+// ----------------------------------------------------------------------
+exports.aiProxy = functions.https.onCall(async (data, context) => {
+  // Optional: Add security check here if you only want logged-in users to access
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'The user must be authenticated.');
+  }
+
+  const { messages } = data;
+
+  try {
+    const response = await axios.post('https://api.openai.com/v1/chat/completions', {
+      model: 'gpt-4o-mini',
+      messages: messages,
+      response_format: { type: "json_object" }
+    }, {
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${functions.config().openai.key}`
+      }
+    });
+
+    return response.data;
+  } catch (error) {
+    console.error("OpenAI Proxy Error:", error.response?.data || error.message);
+    throw new functions.https.HttpsError('internal', 'Failed to fetch from OpenAI');
+  }
+});

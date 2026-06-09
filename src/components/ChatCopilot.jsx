@@ -3,6 +3,7 @@ import { Bot, X, Send, Sparkles, Database, Loader2 } from 'lucide-react';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 // --- 1. ADD FIREBASE IMPORTS FOR THE EXECUTOR ---
 import { db } from '../lib/firebase'; 
+import { getFunctions, httpsCallable } from 'firebase/functions';
 import { collection, addDoc, updateDoc, doc } from 'firebase/firestore';
 import OpenAI from 'openai';
 export default function ChatCopilot({ isOpen, onClose, activeView, realClients, myClients, myMasterTasks, allMeetings, hrNotifications, pipelineStats, userRole }) {
@@ -49,12 +50,16 @@ export default function ChatCopilot({ isOpen, onClose, activeView, realClients, 
   };
 
   const handleSend = async (messages) => {
-  const response = await fetch('/api/chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messages })
-  });
-  return await response.json();
+  const functions = getFunctions();
+  const aiProxy = httpsCallable(functions, 'aiProxy');
+
+  try {
+    const result = await aiProxy({ messages });
+    return result.data.choices[0].message.content;
+  } catch (error) {
+    console.error("Error calling AI Proxy:", error);
+    throw error;
+  }
 };
 
   return (
