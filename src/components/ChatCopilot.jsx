@@ -55,7 +55,7 @@ export default function ChatCopilot({ isOpen, onClose, activeView, realClients, 
 
     try {
       const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
-      const model = genAI.getGenerativeModel({ model: "gemini-3.5-flash" }); // Using 1.5-flash for better JSON handling
+      const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" }); // Using 1.5-flash for better JSON handling
 
       // --- 3. DATABASE COMPRESSION WITH ID INJECTION ---
       const databaseSnapshot = realClients.map(c => ({
@@ -128,6 +128,7 @@ export default function ChatCopilot({ isOpen, onClose, activeView, realClients, 
       // If the executor ran, show the success message. Otherwise, show the normal chat response.
       setMessages(prev => [...prev, { 
         sender: 'ai', 
+        text: '⚠️ API Error: ${error.message}',
         text: executedMessage || aiResponse 
       }]);
 
