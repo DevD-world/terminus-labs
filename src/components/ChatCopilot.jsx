@@ -8,6 +8,7 @@ import { collection, addDoc, updateDoc, doc } from 'firebase/firestore';
 export default function ChatCopilot({ 
   isOpen, 
   onClose, 
+  userRole,
   realClients = [], 
   pipelineStats = {} 
 }) {
