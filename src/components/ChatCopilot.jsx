@@ -2,8 +2,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Bot, X, Send, Sparkles, Database, Loader2 } from 'lucide-react';
 import { db } from '../lib/firebase'; 
 import { collection, addDoc, updateDoc, doc } from 'firebase/firestore';
-import { GoogleGenerativeAI } from "@google/generative-ai";
-export default function ChatCopilot({ isOpen, onClose, userRole }) {
+
+export default function ChatCopilot({ isOpen, onClose, userRole, realClients }) {
   const [messages, setMessages] = useState([
     { 
       sender: 'ai', 
@@ -40,7 +40,7 @@ export default function ChatCopilot({ isOpen, onClose, userRole }) {
 
   // --- SECURE PROXY HANDLER ---
   const handleSend = async (e) => {
-    if (e) e.preventDefault(); 
+    if (e && e.preventDefault) e.preventDefault(); 
     if (!input.trim()) return;
 
     const userQuery = input.trim();
@@ -49,39 +49,86 @@ export default function ChatCopilot({ isOpen, onClose, userRole }) {
     setIsTyping(true);
 
     try {
-      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
+      const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
       
-      // FALLBACK: Using the universally available 1.0 model.
-      // This is guaranteed to exist on your API key.
-      const model = genAI.getGenerativeModel({ model: "gemini-pro" });
+      if (!apiKey) {
+        throw new Error("API Key is missing from environment variables.");
+      }
 
-      // We explicitly instruct it to return JSON text since we removed the strict config
-      const prompt = `
-        You are an AI Agent.
-        Output your response as a valid JSON object. 
-        Format: {"action": "CHAT", "message": "Your response here"}
+      // 1. Build the database snapshot so the AI knows your actual client pipeline
+      const databaseSnapshot = (realClients || []).map(c => ({
+        id: c.id,
+        Company: c.name,
+        Stage: c.status
+      }));
+
+      // 2. Put back the full CRM system instructions
+      const systemInstructions = `
+        You are SalesOS Copilot, an elite, highly conversational CRM automation agent. User Role: "${userRole}". 
         
+        Here is the current Live Database Snapshot of clients in the system:
+        ${JSON.stringify(databaseSnapshot)}
+        
+        Your job is to assist the user or automatically execute pipeline actions. 
+        You MUST respond with a valid JSON object matching one of these strict formats:
+        
+        1. If the user asks a question about a client, pipeline status, or general query, be highly detailed, professional, and conversational. Use **bolding** for company names or key metrics, and use \\n for line breaks to make it easy to read.
+           {"action": "CHAT", "message": "Your detailed, formatted response here."}
+        
+        2. If the user wants to create a new deal/client, respond with:
+           {"action": "CREATE_DEAL", "payload": {"name": "Company Name", "status": "Lead", "dealValue": 0}}
+        
+        3. If the user wants to update an existing deal's stage, respond with:
+           {"action": "UPDATE_STAGE", "payload": {"id": "Exact_Client_ID_From_Snapshot", "status": "New Stage Name"}}
+           
+        CRITICAL: Output ONLY raw JSON. Do not wrap your response in markdown code blocks like \`\`\`json.
         User Query: "${userQuery}"
       `;
 
-      const result = await model.generateContent(prompt);
-      const responseText = result.response.text();
+      // 3. Make the working raw fetch request
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          contents: [{
+            parts: [{ text: systemInstructions }]
+          }],
+          generationConfig: {
+            responseMimeType: "application/json"
+          }
+        })
+      });
 
-      // Safely parse the response, stripping any markdown formatting Gemini might add
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error?.message || "Failed to fetch from Google API");
+      }
+
+      const data = await response.json();
+      const responseText = data.candidates[0].content.parts[0].text;
+
+      // 4. Parse the JSON and route the action (Chat, Create, or Update)
       let finalMessage = "";
       try {
-        const cleanedText = responseText.replace(/```json/g, '').replace(/```/g, '').trim();
-        const parsed = JSON.parse(cleanedText);
-        finalMessage = parsed.message || "Action processed.";
+        const aiResponse = JSON.parse(responseText);
+        
+        if (aiResponse.action === "CHAT") {
+          finalMessage = aiResponse.message;
+        } else {
+          // This calls your existing database executor function to create/update Firestore documents!
+          finalMessage = await executeAgentAction(aiResponse);
+        }
       } catch (parseError) {
-        // If it fails to parse JSON, just show the raw text
+        console.error("JSON Parse fallback triggered:", parseError);
         finalMessage = responseText; 
       }
 
       setMessages(prev => [...prev, { sender: 'ai', text: finalMessage }]);
     } catch (error) {
-      console.error("Gemini Error:", error);
-      setMessages(prev => [...prev, { sender: 'ai', text: `⚠️ Connection error: ${error.message}` }]);
+      console.error("Raw Fetch Error:", error);
+      setMessages(prev => [...prev, { sender: 'ai', text: `⚠️ Error: ${error.message}` }]);
     } finally {
       setIsTyping(false);
     }
