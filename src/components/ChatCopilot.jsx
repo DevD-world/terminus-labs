@@ -109,20 +109,40 @@ export default function ChatCopilot({ isOpen, onClose, userRole, realClients }) 
       const data = await response.json();
       const responseText = data.candidates[0].content.parts[0].text;
 
-      // 4. Parse the JSON and route the action (Chat, Create, or Update)
+      // 1. Strip out those annoying markdown blocks if the AI sneaks them in
+      const cleanedText = responseText.replace(/```json/gi, '').replace(/```/g, '').trim();
+
       let finalMessage = "";
       try {
-        const aiResponse = JSON.parse(responseText);
+        const aiResponse = JSON.parse(cleanedText);
         
-        if (aiResponse.action === "CHAT") {
-          finalMessage = aiResponse.message;
-        } else {
-          // This calls your existing database executor function to create/update Firestore documents!
-          finalMessage = await executeAgentAction(aiResponse);
+        // 2. Handle the "Overachiever" scenario: AI sends an Array (Update + Chat)
+        if (Array.isArray(aiResponse)) {
+          let chatText = "";
+          for (const item of aiResponse) {
+            if (item.action === "CHAT") {
+              chatText = item.message;
+            } else {
+              // Actually execute the database update!
+              await executeAgentAction(item);
+            }
+          }
+          finalMessage = chatText || "✅ Database updated successfully.";
+        } 
+        // 3. Handle the standard scenario: AI sends a single object
+        else {
+          if (aiResponse.action === "CHAT") {
+            finalMessage = aiResponse.message;
+          } else {
+            // Execute the single action
+            const actionResult = await executeAgentAction(aiResponse);
+            finalMessage = typeof actionResult === 'string' ? actionResult : "✅ Action completed.";
+          }
         }
       } catch (parseError) {
-        console.error("JSON Parse fallback triggered:", parseError);
-        finalMessage = responseText; 
+        console.error("JSON Parse Error:", parseError);
+        // If it totally fails, at least show the clean text without crashing
+        finalMessage = cleanedText; 
       }
 
       setMessages(prev => [...prev, { sender: 'ai', text: finalMessage }]);
