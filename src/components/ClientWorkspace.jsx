@@ -327,21 +327,23 @@ export default function ClientWorkspace({ onBack }) {
   };
 
   const handleDraftEmail = async (clientData) => {
-  try {
-    const completion = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
-      messages: [
-        { role: "system", content: "You are a professional sales assistant. Draft a short, warm follow-up email." },
-        { role: "user", content: `Draft an email for ${clientData.name} based on these notes: ${clientData.notes}` }
-      ]
-    });
+    try {
+      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
+      const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
 
-    const emailText = completion.choices[0].message.content;
-    // Set your state here (e.g., setDraftedEmail(emailText))
-  } catch (err) {
-    console.error("Drafting Error:", err);
-  }
-};
+      const safeNotes = clientData.notes || 'No specific notes logged yet.';
+      const prompt = `You are a professional sales assistant. Draft a short, warm follow-up email for ${clientData.name} based on these notes: ${safeNotes}`;
+
+      const result = await model.generateContent(prompt);
+      const emailText = result.response.text();
+      
+      console.log("Drafted Email:", emailText);
+      return emailText;
+      
+    } catch (error) {
+      console.error("Draft Email Error:", error);
+    }
+  };
 
   const submitTask = async (e) => {
     e.preventDefault();
@@ -378,22 +380,27 @@ export default function ClientWorkspace({ onBack }) {
   };
 
   const handleAnalyzeDeal = async (clientData) => {
-  try {
-    const completion = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
-      messages: [
-        { role: "system", content: "Return a JSON object with 'painPoints' and 'strategy' keys." },
-        { role: "user", content: `Analyze the deal for ${clientData.name}` }
-      ],
-      response_format: { type: "json_object" }
-    });
+    try {
+      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
+      const model = genAI.getGenerativeModel({ 
+        model: "gemini-1.5-flash",
+        generationConfig: { responseMimeType: "application/json" }
+      });
 
-    const analysis = JSON.parse(completion.choices[0].message.content);
-    // Use analysis.painPoints or analysis.strategy here
-  } catch (err) {
-    console.error("Analysis Error:", err);
-  }
-};
+      const prompt = `Analyze the deal for ${clientData.name}. 
+      Return a JSON object with EXACTLY two keys: "painPoints" (an array of strings) and "strategy" (a string).`;
+
+      const result = await model.generateContent(prompt);
+      const analysisData = JSON.parse(result.response.text());
+      
+      // analysisData now contains { painPoints: [...], strategy: "..." }
+      console.log("Analysis:", analysisData);
+      return analysisData;
+      
+    } catch (error) {
+      console.error("Deal Analysis Error:", error);
+    }
+  };
 
   const handleDeleteNote = async (note) => {
     if (window.confirm("Delete this note?")) {

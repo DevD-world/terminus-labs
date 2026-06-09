@@ -20,10 +20,7 @@ import ProfileSettings from './components/ProfileSettings';
 import GrantAccessModal from './components/GrantAccessModal';
 
 export default function SalesOS() {
-  const openai = new OpenAI({
-  apiKey: import.meta.env.VITE_OPENAI_API_KEY,
-  dangerouslyAllowBrowser: true
-});
+ 
   
   const selectedClient = useStore((state) => state.selectedClient);
   const setSelectedClient = useStore((state) => state.setSelectedClient);

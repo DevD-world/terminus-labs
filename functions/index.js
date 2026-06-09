@@ -109,29 +109,3 @@ exports.hrSystemWebhook = functions.https.onRequest(async (req, res) => {
 // ----------------------------------------------------------------------
 // 3. AI AGENT PROXY (Prevents CORS and hides API Key)
 // ----------------------------------------------------------------------
-exports.aiProxy = functions.https.onRequest(async (req, res) => {
-  // 1. Explicitly allow your development and production origins
-  res.set('Access-Control-Allow-Origin', '*'); 
-  res.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-
-  // 2. Handle the "Preflight" OPTIONS request
-  if (req.method === 'OPTIONS') {
-    return res.status(204).send('');
-  }
-
-  // 3. Your AI Logic
-  try {
-    const axios = require('axios');
-    const response = await axios.post('https://api.openai.com/v1/chat/completions', {
-      model: 'gpt-4o-mini',
-      messages: req.body.messages,
-      response_format: { type: "json_object" }
-    }, {
-      headers: { 'Authorization': `Bearer ${functions.config().openai.key}` }
-    });
-    return res.status(200).json(response.data);
-  } catch (error) {
-    return res.status(500).json({ error: error.message });
-  }
-});
