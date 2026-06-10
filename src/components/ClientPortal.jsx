@@ -101,6 +101,25 @@ export default function ClientPortal({ client, onClose }) {
     doc.text(splitSummary, margin, yPos);
 
     // --- 4. STRATEGIC OBJECTIVES (Pain Points) ---
+    const objectives = client.proposalData?.objectives || client.cheatSheet?.painPoints || [
+      'Streamlining current legacy operational workflows.', 
+      'Enhancing data security, infrastructure, and compliance.'
+    ];
+    
+    objectives.forEach((point) => {
+      // 1. Clean the text
+      const textToPrint = typeof point === 'string' ? point : point;
+      const pointText = `• ${textToPrint.replace(/^Target:\s*/, '')}`;
+      
+      // 2. Measure and Wrap the text
+      const splitPoint = doc.splitTextToSize(pointText, pageWidth - (margin * 2) - 5);
+      
+      // 3. PRINT THE TEXT (This was missing!)
+      doc.text(splitPoint, margin + 5, yPos);
+      
+      // 4. Increment yPos so the next objective isn't printed on top of this one
+      yPos += (splitPoint.length * 6) + 2;
+    });
     yPos += (splitSummary.length * 6) + 12;
     doc.setTextColor(15, 23, 42);
     doc.setFontSize(14);
@@ -217,21 +236,34 @@ export default function ClientPortal({ client, onClose }) {
               <div className="border-t border-b border-gray-100 py-6 space-y-4">
                 <h3 className="text-sm font-bold text-slate-400 uppercase tracking-wider">Included in this agreement:</h3>
                 <ul className="space-y-3">
-                  <li className="flex items-start gap-3 text-slate-700">
-                    <CheckCircle size={18} className="text-emerald-500 shrink-0 mt-0.5" />
-                    Full access to Terminus Labs Enterprise Platform
-                  </li>
-                  <li className="flex items-start gap-3 text-slate-700">
-                    <CheckCircle size={18} className="text-emerald-500 shrink-0 mt-0.5" />
-                    Dedicated technical onboarding and data migration
-                  </li>
-                  {client.cheatSheet?.painPoints?.slice(0, 1).map((point, i) => (
+  {/* AI-Generated Objectives from our Proposal Engine */}
+  {client.proposalData?.objectives ? (
+    client.proposalData.objectives.map((obj, i) => (
+      <li key={i} className="flex items-start gap-3 text-slate-700">
+        <CheckCircle size={18} className="text-emerald-500 shrink-0 mt-0.5" />
+        {obj}
+      </li>
+    ))
+  ) : (
+    // Fallback if AI hasn't run yet
+    <>
+      <li className="flex items-start gap-3 text-slate-700">
+        <CheckCircle size={18} className="text-emerald-500 shrink-0 mt-0.5" />
+        Full access to Terminus Labs Enterprise Platform
+      </li>
+      <li className="flex items-start gap-3 text-slate-700">
+        <CheckCircle size={18} className="text-emerald-500 shrink-0 mt-0.5" />
+        Dedicated technical onboarding and data migration
+      </li>
+      {client.cheatSheet?.painPoints?.slice(0, 1).map((point, i) => (
                     <li key={i} className="flex items-start gap-3 text-slate-700">
                       <CheckCircle size={18} className="text-emerald-500 shrink-0 mt-0.5" />
                       Custom workflow to solve {point}
                     </li>
                   ))}
-                </ul>
+    </>
+  )}
+</ul>
               </div>
 
               <div className="flex flex-col sm:flex-row gap-4 pt-4">
