@@ -13,6 +13,7 @@ import { askGemini } from './lib/geminiApi';
 import { db, auth, secondaryAuth } from './lib/firebase';
 import { initializeApp } from 'firebase/app';
 import { signOut, getAuth, createUserWithEmailAndPassword } from 'firebase/auth';
+import { GoogleGenerativeAI } from '@google/generative-ai';
 import { useStore } from './store';
 import ChatCopilot from './components/ChatCopilot';
 import ClientWorkspace from './components/ClientWorkspace'; 
@@ -116,6 +117,14 @@ export default function SalesOS() {
 
       } catch (error) {
         console.error("Failed to generate morning briefing:", error);
+        try {
+          const querySnapshot = await getDocs(collection(db, "clients"));
+          const allClients = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+          setGlobalClients(allClients);
+          setMorningBriefing(buildLocalBriefing(allClients));
+        } catch (fallbackError) {
+          console.error("Local briefing fallback failed:", fallbackError);
+        }
       } finally {
         setIsGeneratingBriefing(false);
       }
@@ -291,7 +300,7 @@ export default function SalesOS() {
       setPrepData({ client, text: result.response.text() });
     } catch (err) {
       console.error("API Error:", err);
-      alert("Something went wrong. Please check your API connection.");
+      setPrepData({ client, text: buildLocalPrep(client) });
     } finally {
       setIsPrepping(false);
     }
@@ -320,6 +329,57 @@ export default function SalesOS() {
       currency: currencyCode,
       maximumFractionDigits: 0
     }).format(amount);
+  };
+
+  const buildLocalBriefing = (clients) => {
+    return [...clients]
+      .filter(client => client.status !== 'Closed Won')
+      .sort((a, b) => {
+        const stagePriority = { Negotiation: 4, 'Proposal Sent': 3, 'Discovery Phase': 2 };
+        return (stagePriority[b.status] || 1) - (stagePriority[a.status] || 1);
+      })
+      .slice(0, 3)
+      .map(client => ({
+        client: client.name || client.Company || 'Unnamed client',
+        action: client.status === 'Negotiation'
+          ? 'Confirm final decision criteria and ask for the close date.'
+          : client.status === 'Proposal Sent'
+            ? 'Follow up on the proposal and remove the next blocker.'
+            : 'Book discovery follow-up and identify the economic buyer.',
+        urgency: client.status === 'Negotiation' ? 'High' : 'Medium'
+      }));
+  };
+
+  const buildLocalPrep = (client) => `### Objective
+Align ${client.name || client.Company} on a concrete next step from the ${client.status || 'Discovery Phase'} stage.
+
+### Anticipated Friction
+- They may need clearer ROI, timeline, or implementation effort.
+- Confirm whether the actual decision maker is already involved.
+
+### The Ask
+Secure a dated next meeting and one measurable success criterion.`;
+
+  const buildLocalEnrichment = (companyName) => ({
+    domain: `${companyName.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 40)}.com`,
+    hq: 'Unknown HQ',
+    employeeCount: 'Unknown',
+    industry: 'General',
+    brief: {
+      background: `${companyName} has been added as a prospect and needs validation during discovery.`,
+      pitchStrategy: 'Lead with workflow efficiency, measurable ROI, and a low-friction pilot.',
+      painPoints: ['Manual processes', 'Operational bottlenecks', 'Need for faster execution'],
+      questionsToAsk: ['What workflow is most painful today?', 'Who owns the decision?', 'What timeline matters most?']
+    }
+  });
+
+  const buildLocalProposalEmail = (client) => {
+    const painPoints = client.cheatSheet?.painPoints?.join(', ') || 'the operational priorities we discussed';
+    return `Hi ${client.name || client.Company} team,
+
+Thanks again for the conversation. I wanted to follow up on the proposal and connect it directly to ${painPoints}.
+
+The cleanest next step is a short review call where we confirm scope, owners, and timeline so we can move confidently toward implementation.`;
   };
 
   const EXCHANGE_RATE = 83; 
@@ -385,105 +445,57 @@ export default function SalesOS() {
     setIsAdding(true);
 
     try {
-      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
-      // Native JSON mode guarantees it won't crash your CRM
-      const model = genAI.getGenerativeModel({ 
-        model: "gemini-1.5-flash-latest",
-        generationConfig: { responseMimeType: "application/json" }
-      });
-      
-      const prompt = `You are an elite corporate data enrichment API. I am adding a new prospect named "${newClientName}" to my CRM. 
-      Estimate their details.
-      
-      Structure MUST be exactly:
-      {
-        "domain": "companywebsite.com",
-        "hq": "City, Country",
-        "employeeCount": "e.g., 50-200",
-        "industry": "e.g., FinTech, Manufacturing",
-        "brief": {
-          "background": "1 sentence background",
-          "pitchStrategy": "1 sentence pitch strategy",
-          "painPoints": ["point 1", "point 2"],
-          "questionsToAsk": ["Q1", "Q2"]
-        }
-      }`;
+      let newClientData;
+      try {
+        const prompt = `You are an elite corporate data enrichment API. I am adding a new prospect named "${newClientName}" to my CRM. 
+        Estimate their details.
+        
+        Structure MUST be exactly:
+        {
+          "domain": "companywebsite.com",
+          "hq": "City, Country",
+          "employeeCount": "e.g., 50-200",
+          "industry": "e.g., FinTech, Manufacturing",
+          "brief": {
+            "background": "1 sentence background",
+            "pitchStrategy": "1 sentence pitch strategy",
+            "painPoints": ["point 1", "point 2"],
+            "questionsToAsk": ["Q1", "Q2"]
+          }
+        }`;
 
-      const result = await model.generateContent(prompt);
-      const newClientData = JSON.parse(result.response.text());
+        const resultText = await askGemini(prompt, true);
+        const cleanedText = resultText.replace(/```json/gi, '').replace(/```/g, '').trim();
+        newClientData = JSON.parse(cleanedText);
+      } catch (aiError) {
+        console.warn("AI enrichment unavailable, using local enrichment:", aiError);
+        newClientData = buildLocalEnrichment(newClientName);
+      }
       
       await addDoc(collection(db, 'clients'), {
-
-
-
         name: newClientName,
-
-
-
         status: 'Discovery Phase',
-
-
-
         dealValue: Number(newDealValue) || 0,
-
-
-
         currency: newCurrency,
-
-
-
         createdAt: serverTimestamp(),
-
-
-
-        domain: enrichedData.domain || '',
-
-
-
-        hq: enrichedData.hq || 'Unknown HQ',
-
-
-
-        employeeCount: enrichedData.employeeCount || 'Unknown',
-
-
-
-        industry: enrichedData.industry || 'General',
-
-
-
-        cheatSheet: enrichedData.brief,
-
-
-
+        domain: newClientData.domain || '',
+        hq: newClientData.hq || 'Unknown HQ',
+        employeeCount: newClientData.employeeCount || 'Unknown',
+        industry: newClientData.industry || 'General',
+        cheatSheet: newClientData.brief || {},
         owner: currentUserEmail,
-
-
-
         activities: [{ action: `Account created & AI-Enriched by ${currentUserEmail.split('@')[0]}`, timestamp: new Date().toISOString() }],
-
-
-
         tasks: [], meetings: []
-
-
-
       });
-
-
-
       setNewClientName(''); 
-
-
-
       setNewDealValue('');
       console.log("Enriched Data:", newClientData);
       
     } catch (err) {
       console.error("API Error:", err);
-      alert("Something went wrong. Please check your API connection.");
+      alert("Could not add the client. Please check Firebase permissions and try again.");
     } finally {
-      setIsAdding(true); // Assuming you handle the close state later
+      setIsAdding(false);
     }
   };
 
@@ -492,8 +504,10 @@ export default function SalesOS() {
     await updateDoc(doc(db, 'clients', clientId), { tasks: updatedTasks });
   };
 
-  const openWorkspace = (clientId) => {
-    const client = realClients.find(c => c.id === clientId);
+  const openClientWorkspace = (clientOrId) => {
+    const client = typeof clientOrId === 'string'
+      ? realClients.find(c => c.id === clientOrId)
+      : clientOrId;
     if(client) {
       setSelectedClient(client);
       setActiveView('workspace');
@@ -501,11 +515,11 @@ export default function SalesOS() {
     }
   };
 
+  const openWorkspace = (clientId) => openClientWorkspace(clientId);
+
   // --- ZAPIER-STYLE AUTOMATION ENGINE ---
   const runProposalAutomation = async (client) => {
     try {
-      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
-      const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash-latest" });
       const painPoints = client.cheatSheet?.painPoints?.join(', ') || 'improving current workflows';
       
       const prompt = `You are an elite enterprise software sales rep. You just moved the deal with "${client.name}" to the "Proposal Sent" phase.
@@ -513,8 +527,13 @@ export default function SalesOS() {
       Mention that you sent the proposal, and explicitly mention solving these pain points: ${painPoints}. 
       Do NOT include a subject line or formatting asterisks. Just the raw email body.`;
 
-      const result = await model.generateContent(prompt);
-      const emailDraft = result.response.text();
+      let emailDraft;
+      try {
+        emailDraft = await askGemini(prompt);
+      } catch (aiError) {
+        console.warn("Proposal automation AI unavailable, using local draft:", aiError);
+        emailDraft = buildLocalProposalEmail(client);
+      }
 
       await updateDoc(doc(db, 'clients', client.id), {
         tasks: arrayUnion({
@@ -1521,7 +1540,6 @@ export default function SalesOS() {
           
           {/* NEW DRIVE-TIME MIC BUTTON */}
           <button 
-            onClick={handleVoiceInput}
             onClick={handleToggleRecording} 
             disabled={isProcessingVoice}
             className={`flex items-center justify-center w-14 h-14 text-white rounded-full shadow-2xl transition-all duration-300 border ${
@@ -1560,7 +1578,9 @@ export default function SalesOS() {
         hrNotifications={hrNotifications}
         pipelineStats={pipelineStats}
         userRole={currentUserRole || 'employee'}
+        currentUserEmail={currentUserEmail}
         onSelectClient={setSelectedClient} 
+        onOpenClientWorkspace={openClientWorkspace}
         externalInput={chatInputText} 
         setExternalInput={setChatInputText}
         globalDatabase={globalClients}
