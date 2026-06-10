@@ -95,32 +95,18 @@ export default function ClientPortal({ client, onClose }) {
     doc.setFontSize(11);
     doc.setFont("helvetica", "normal");
     doc.setTextColor(71, 85, 105);
-    const summaryText = `This proposal outlines the strategic technology partnership between Terminus Labs and ${client.name}. Our core objective is to implement a scalable, secure, and highly optimized enterprise solution tailored specifically to address your current operational bottlenecks, reduce technical debt, and drive immediate, measurable ROI.`;
+    
+    // Hooked up the AI-Generated Summary with a fallback
+    const summaryText = client.proposalData?.executiveSummary || `This proposal outlines the strategic technology partnership between Terminus Labs and ${client.name}. Our core objective is to implement a scalable, secure, and highly optimized enterprise solution tailored specifically to address your current operational bottlenecks, reduce technical debt, and drive immediate, measurable ROI.`;
+    
     // Text Wrapping Fix
     const splitSummary = doc.splitTextToSize(summaryText, pageWidth - (margin * 2));
     doc.text(splitSummary, margin, yPos);
 
     // --- 4. STRATEGIC OBJECTIVES (Pain Points) ---
-    const objectives = client.proposalData?.objectives || client.cheatSheet?.painPoints || [
-      'Streamlining current legacy operational workflows.', 
-      'Enhancing data security, infrastructure, and compliance.'
-    ];
-    
-    objectives.forEach((point) => {
-      // 1. Clean the text
-      const textToPrint = typeof point === 'string' ? point : point;
-      const pointText = `• ${textToPrint.replace(/^Target:\s*/, '')}`;
-      
-      // 2. Measure and Wrap the text
-      const splitPoint = doc.splitTextToSize(pointText, pageWidth - (margin * 2) - 5);
-      
-      // 3. PRINT THE TEXT (This was missing!)
-      doc.text(splitPoint, margin + 5, yPos);
-      
-      // 4. Increment yPos so the next objective isn't printed on top of this one
-      yPos += (splitPoint.length * 6) + 2;
-    });
+    // FIRST: Move yPos down PAST the summary we just printed!
     yPos += (splitSummary.length * 6) + 12;
+    
     doc.setTextColor(15, 23, 42);
     doc.setFontSize(14);
     doc.setFont("helvetica", "bold");
@@ -131,23 +117,43 @@ export default function ClientPortal({ client, onClose }) {
     doc.setFont("helvetica", "normal");
     doc.setTextColor(71, 85, 105);
     
-    // Fallback if AI didn't generate pain points
-    const painPoints = client.cheatSheet?.painPoints || [
+    // Get objectives
+    const objectives = client.proposalData?.objectives || client.cheatSheet?.painPoints || [
       'Streamlining current legacy operational workflows.', 
       'Enhancing data security, infrastructure, and compliance.'
     ];
     
-    painPoints.forEach((point) => {
-      // Clean up any stray asterisks or dashes the AI might have added
-      const cleanPoint = point.replace(/^[\s*\-\d\.]+/g, '').trim();
-      const pointText = `• Target: Resolve ${cleanPoint.toLowerCase()}`;
+    // Run ONLY ONE clean loop
+    objectives.forEach((point) => {
+      // Auto-page break if getting too close to bottom
+      if (yPos > pageHeight - 40) {
+        doc.addPage();
+        yPos = margin + 10; // Reset to top of new page
+      }
+
+      // Clean the text
+      const textToPrint = typeof point === 'string' ? point : point;
+      const pointText = `• ${textToPrint.replace(/^Target:\s*/i, '')}`;
+      
+      // Measure and Wrap the text
       const splitPoint = doc.splitTextToSize(pointText, pageWidth - (margin * 2) - 5);
+      
+      // Print
       doc.text(splitPoint, margin + 5, yPos);
-      yPos += (splitPoint.length * 6) + 2;
+      
+      // Increment yPos for the NEXT bullet
+      yPos += (splitPoint.length * 6) + 4;
     });
 
     // --- 5. INVESTMENT SUMMARY ---
     yPos += 10;
+    
+    // Auto-page break before drawing the box if it won't fit
+    if (yPos > pageHeight - 60) {
+      doc.addPage();
+      yPos = margin + 10;
+    }
+
     doc.setFillColor(248, 250, 252); // Slate 50 Light Background Box
     doc.setDrawColor(226, 232, 240); // Slate 200 Border
     doc.rect(margin, yPos, pageWidth - (margin * 2), 40, 'FD'); // Fill and Draw Border
@@ -162,10 +168,15 @@ export default function ClientPortal({ client, onClose }) {
     doc.text(`${cleanCurrency}${formattedValue}`, margin + 10, yPos + 28);
 
     // --- 6. FOOTER ---
-    doc.setFontSize(8);
-    doc.setTextColor(148, 163, 184);
-    doc.text(`Document generated securely via Terminus Labs Sales OS on ${new Date().toLocaleDateString()}`, margin, pageHeight - 15);
-    doc.text(`CONFIDENTIAL - DO NOT DISTRIBUTE`, pageWidth - margin, pageHeight - 15, { align: 'right' });
+    // Apply footer to ALL pages
+    const pageCount = doc.internal.getNumberOfPages();
+    for (let i = 1; i <= pageCount; i++) {
+      doc.setPage(i);
+      doc.setFontSize(8);
+      doc.setTextColor(148, 163, 184);
+      doc.text(`Document generated securely via Terminus Labs Sales OS on ${new Date().toLocaleDateString()}`, margin, pageHeight - 15);
+      doc.text(`CONFIDENTIAL - DO NOT DISTRIBUTE`, pageWidth - margin, pageHeight - 15, { align: 'right' });
+    }
 
     // Save
     doc.save(`${client.name.replace(/\s+/g, '_')}_Official_Proposal.pdf`);
