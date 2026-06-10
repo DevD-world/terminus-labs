@@ -4,7 +4,7 @@ import {
   ListTodo, Trash2, Mic, Sparkles, RefreshCw, Calendar, History, Zap,
   Users, Mail, Phone, Plus, BookOpen, Download, Upload,
   Paperclip, File, Image as ImageIcon, Maximize2, X,
-  DollarSign, Edit2, Check, Link
+  DollarSign, Edit2, Check, Link, Camera
 } from 'lucide-react';
 import { collection, onSnapshot, query, addDoc, doc, updateDoc, arrayUnion, arrayRemove, deleteDoc } from 'firebase/firestore';
 import { ref, uploadBytesResumable, getDownloadURL, deleteObject } from 'firebase/storage';
@@ -14,7 +14,9 @@ import { useStore } from '../store';
 import { jsPDF } from "jspdf"; 
 import ClientPortal from './ClientPortal';
 import { generateQuoteDocx, generatePitchPptx } from '../lib/DocumentGenerator';
-
+import { askGemini } from '../lib/geminiApi';
+import ReactMarkdown from 'react-markdown';
+import { exportToPDF, exportToPPT } from '../lib/exportUtils';
 
 export default function ClientWorkspace({ onBack }) {
   
@@ -43,15 +45,27 @@ export default function ClientWorkspace({ onBack }) {
   const [editValue, setEditValue] = useState('');
   const [editCurrency, setEditCurrency] = useState('USD');
   const [isSavingFinancials, setIsSavingFinancials] = useState(false);
+  const [isEnriching, setIsEnriching] = useState(false);
+
 
   // PROCESS STATES
   const [isRegenerating, setIsRegenerating] = useState(false);
   const [isSummarizing, setIsSummarizing] = useState(false);
+  // Add these near your other useState hooks
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analysisResult, setAnalysisResult] = useState("");
+  
   const [isDrafting, setIsDrafting] = useState(false);
+  const [emailDraft, setEmailDraft] = useState("");
+  
+  const [aiError, setAiError] = useState(null);
   const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [isProcessingAudio, setIsProcessingAudio] = useState(false);
   const [isNotesExpanded, setIsNotesExpanded] = useState(false);
+  const [meetingNotes, setMeetingNotes] = useState("");
+  const [isProcessingMeeting, setIsProcessingMeeting] = useState(false);
+  const [meetingResult, setMeetingResult] = useState(null);
 
   const DEAL_STAGES = ['Discovery Phase', 'Proposal Sent', 'Negotiation', 'Closed Won'];
   const progressPercentage = ((DEAL_STAGES.indexOf(selectedClient?.status) + 1) / DEAL_STAGES.length) * 100;
@@ -197,25 +211,66 @@ export default function ClientWorkspace({ onBack }) {
     setIsRegenerating(false);
   };
 
-  const handleSummarizeTranscript = async (e) => {
-    e.preventDefault();
-    if (!newNote.trim()) return;
-    setIsSummarizing(true);
+  const handleSummarizeTranscript = async () => {
+    if (!selectedClient || !newNote.trim()) return;
+
+    setIsSummarizing(true); // Turns on your button's loading state
+
     try {
-      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
-      const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash-latest" });
-      
-      const result = await model.generateContent(`Summarize this messy meeting transcript into 3 short, actionable bullet points: ${newNote}`);
-      
-      await updateDoc(doc(db, 'clients', selectedClient.id), {
-        notes: arrayUnion({ text: `AI Summary:\n${result.response.text()}`, date: new Date().toISOString(), author: 'AI Assistant' }),
-        activities: arrayUnion({ action: `${getCurrentUser()} generated transcript summary`, timestamp: new Date().toISOString() })
+      const prompt = `
+        You are an elite Sales AI Assistant. 
+        Read these raw meeting notes for the client: ${selectedClient.name || selectedClient.Company}.
+        Current Pipeline Stage: ${selectedClient.status || selectedClient.Stage}.
+        
+        Analyze the notes and return ONLY a raw, valid JSON object. Do not use markdown ticks.
+        Format strictly as:
+        {
+          "painPoints": ["Extract specific point 1", "Extract specific point 2"],
+          "suggestedStage": "Proposal Sent",
+          "emailDraft": "The complete text of a highly professional, polite follow-up email."
+        }
+        
+        Meeting Notes:
+        "${newNote}"
+      `;
+
+      // 1. Fetch JSON from your new bulletproof API helper
+      const resultText = await askGemini(prompt, true); 
+      const cleanedText = resultText.replace(/```json/gi, '').replace(/```/g, '').trim();
+      const processedData = JSON.parse(cleanedText);
+
+      // 2. Format the AI's output to look exactly like your screenshot
+      const aiNoteText = `⚡ AUTOMATION TRIGGERED - AI EMAIL DRAFT:\n\n${processedData.emailDraft}\n\n⚠️ EXTRACTED PAIN POINTS:\n• ${processedData.painPoints.join('\n• ')}`;
+
+      // 3. Create the objects for your specific database structure
+      const newNoteObj = {
+        text: aiNoteText,
+        date: new Date().toISOString(),
+        author: "SYSTEM AUTOMATION"
+      };
+
+      const newActivityObj = {
+        action: `AI AUTOMATION moved stage to "${processedData.suggestedStage}"`,
+        timestamp: new Date().toISOString()
+      };
+
+      // 4. Update Firestore instantly
+      const clientRef = doc(db, "clients", selectedClient.id); 
+      await updateDoc(clientRef, {
+        status: processedData.suggestedStage,
+        notes: arrayUnion(newNoteObj),
+        activities: arrayUnion(newActivityObj)
       });
-      setNewNote('');
-    } catch (error) { 
-      console.error(error); 
+
+      // 5. Clear the text box after success
+      setNewNote("");
+
+    } catch (error) {
+      console.error("Summarize Error:", error);
+      alert("Failed to process notes. Please try again.");
+    } finally {
+      setIsSummarizing(false);
     }
-    setIsSummarizing(false);
   };
 
   const handleGenerateClientPDF = async () => {
@@ -286,27 +341,169 @@ export default function ClientWorkspace({ onBack }) {
     setIsDrafting(false);
   };
 
-  const handleAudioUpload = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    if (file.size > 19 * 1024 * 1024) return alert("File under 19MB required.");
+  const handleAudioUpload = async (event) => {
+    const file = event.target.files[0];
+    if (!file || !selectedClient) return;
+
     setIsProcessingAudio(true);
+
     try {
-      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
-      const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash-latest" });
-      let cleanMimeType = (file.type || '').includes('x-m4a') ? 'audio/mp4' : file.type || 'audio/mp3';
-      const audioPart = { inlineData: { data: await (new Promise(r => { const rd=new FileReader(); rd.onloadend=()=>r(rd.result.split(',')[1]); rd.readAsDataURL(file); })), mimeType: cleanMimeType } };
-      
-      const prompt = `Analyze this meeting for "${selectedClient.name}". Provide: PART 1: RAW TRANSCRIPT. PART 2: AI INSIGHTS (BUYING SIGNALS, OBJECTIONS, NEXT STEPS). No markdown asterisks.`;
-      const result = await model.generateContent([prompt, audioPart]);
-      
-      await updateDoc(doc(db, 'clients', selectedClient.id), {
-        notes: arrayUnion({ text: `🎙️ AUDIO ANALYSIS:\n\n${result.response.text()}`, date: new Date().toISOString(), author: 'AI Audio Analyst' }),
-        activities: arrayUnion({ action: `${getCurrentUser()} analyzed audio`, timestamp: new Date().toISOString() })
+      // 1. Convert the audio file to Base64 so the AI can "hear" it
+      const base64Audio = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(reader.result.split(',')[1]);
+        reader.readAsDataURL(file);
       });
-      setChatMessages([...chatMessages, { sender: 'ai', text: `✅ Audio processed for ${selectedClient.name}.` }]);
-    } catch (error) { alert("API Error. Check console."); }
-    setIsProcessingAudio(false); e.target.value = ''; 
+      const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
+
+      // 2. Ask Gemini to listen to the audio and return strict JSON
+      const prompt = `
+        You are an elite Sales AI. Listen to this meeting audio for the client: ${selectedClient.name || selectedClient.Company}.
+        
+        Analyze the conversation and return ONLY a raw, valid JSON object. Do not use markdown ticks.
+        Format strictly as:
+        {
+          "painPoints": ["Extract specific point 1", "Extract specific point 2"],
+          "suggestedStage": "Proposal Sent",
+          "emailDraft": "The complete text of a highly professional follow-up email."
+        }
+      `;
+
+      // NOTE: Replace YOUR_API_KEY with your actual variable (e.g., import.meta.env.VITE_GEMINI_API_KEY)
+     const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { text: prompt },
+              { inlineData: { mimeType: file.type, data: base64Audio } }
+            ]
+          }],
+          generationConfig: { responseMimeType: "application/json" } // Forces strict JSON output
+        })
+      });
+
+      const data = await response.json();
+      
+      if (!data.candidates) throw new Error("Google API blocked the response.");
+      
+      const jsonText = data.candidates[0].content.parts[0].text;
+      const processedData = JSON.parse(jsonText);
+
+      // 3. Format the AI's output specifically for your Audio Log UI
+      const aiNoteText = `🎙️ AUDIO PROCESSED - AI EMAIL DRAFT:\n\n${processedData.emailDraft}\n\n⚠️ EXTRACTED PAIN POINTS:\n• ${processedData.painPoints.join('\n• ')}`;
+
+      const newNoteObj = {
+        text: aiNoteText,
+        date: new Date().toISOString(),
+        author: "AUDIO AUTOMATION"
+      };
+
+      const newActivityObj = {
+        action: `AI AUTOMATION moved stage to "${processedData.suggestedStage}"`,
+        timestamp: new Date().toISOString()
+      };
+
+      // 4. Update Firestore instantly
+      const clientRef = doc(db, "clients", selectedClient.id); 
+      await updateDoc(clientRef, {
+        status: processedData.suggestedStage,
+        notes: arrayUnion(newNoteObj),
+        activities: arrayUnion(newActivityObj)
+      });
+
+    } catch (error) {
+      console.error("Audio Processing Error:", error);
+      alert("Failed to analyze audio. Ensure the file is under 20MB and your API key is correct.");
+    } finally {
+      setIsProcessingAudio(false);
+      // 5. Reset the HTML input so you can upload the exact same file again if needed
+      event.target.value = null; 
+    }
+  };
+
+  const handleScanNotes = async (event) => {
+    const file = event.target.files[0];
+    if (!file || !selectedClient) return;
+
+    // Re-using your existing loading state to trigger the button animations
+    setIsProcessingAudio(true); 
+
+    try {
+      // 1. Convert the Image/PDF into Base64 so the AI can "see" it
+      const base64File = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(reader.result.split(',')[1]);
+        reader.readAsDataURL(file);
+      });
+
+      // 2. The OCR/ICR Prompt
+      const prompt = `
+        You are an elite Sales AI with advanced OCR (Optical Character Recognition) and ICR (Intelligent Character Recognition) capabilities.
+        Look at this uploaded file for the client: ${selectedClient.name}.
+        It may be a transcript document, a whiteboard photo, or handwritten notes. 
+        
+        Read the text (deciphering handwriting if necessary), analyze the contents, and return ONLY a raw, valid JSON object (no markdown ticks).
+        Format strictly as:
+        {
+          "painPoints": ["Extract specific point 1", "Extract specific point 2"],
+          "suggestedStage": "Discovery Phase",
+          "emailDraft": "A highly professional follow-up email based on the scanned notes."
+        }
+      `;
+
+      const apiKey = import.meta.env.VITE_GEMINI_API_KEY; // Make sure this matches your variable name
+      
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { text: prompt },
+              { inlineData: { mimeType: file.type, data: base64File } }
+            ]
+          }],
+          generationConfig: { responseMimeType: "application/json" } 
+        })
+      });
+
+      const data = await response.json();
+      if (!data.candidates) throw new Error("Google API blocked the response.");
+      
+      const processedData = JSON.parse(data.candidates[0].content.parts[0].text);
+
+      // 3. Format the result for your beautiful UI
+      const icon = file.type.includes('image') ? '📸 SCANNED NOTES' : '📄 TRANSCRIPT';
+      const aiNoteText = `${icon} PROCESSED - AI EMAIL DRAFT:\n\n${processedData.emailDraft}\n\n⚠️ EXTRACTED PAIN POINTS:\n• ${processedData.painPoints.join('\n• ')}`;
+
+      const newNoteObj = {
+        text: aiNoteText,
+        date: new Date().toISOString(),
+        author: "AI VISION AUTOMATION"
+      };
+
+      const newActivityObj = {
+        action: `AI AUTOMATION scanned document & moved stage to "${processedData.suggestedStage}"`,
+        timestamp: new Date().toISOString()
+      };
+
+      // 4. Update Firestore instantly
+      const clientRef = doc(db, "clients", selectedClient.id); 
+      await updateDoc(clientRef, {
+        status: processedData.suggestedStage,
+        notes: arrayUnion(newNoteObj),
+        activities: arrayUnion(newActivityObj)
+      });
+
+    } catch (error) {
+      console.error("Scanning Error:", error);
+      alert("Failed to scan document. Ensure the file is valid and your API key is correct.");
+    } finally {
+      setIsProcessingAudio(false);
+      event.target.value = null; // Reset the input
+    }
   };
 
   // FORM SUBMITS
@@ -326,22 +523,29 @@ export default function ClientWorkspace({ onBack }) {
     setActiveModal(null);
   };
 
-  const handleDraftEmail = async (clientData) => {
+  const handleDraftEmail = async (client) => {
+    if (!client) return;
+
+    setIsDrafting(true);
+    setAiError(null);
+    setEmailDraft(""); // Clear any previous draft from the screen
+
     try {
-      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
-      const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash-latest" });
+      const prompt = `
+        You are SalesOS Copilot. Draft a highly professional, diplomatic, and engaging follow-up email for the client: ${client.name || client.Company}.
+        Their current pipeline stage is: ${client.status || client.Stage}.
+        
+        The tone should be confident but helpful. Do not mention explicit payments directly; focus on value and next steps. Do not include placeholder brackets like [Your Name] unless absolutely necessary. Leave a clean sign-off block.
+      `;
 
-      const safeNotes = clientData.notes || 'No specific notes logged yet.';
-      const prompt = `You are a professional sales assistant. Draft a short, warm follow-up email for ${clientData.name} based on these notes: ${safeNotes}`;
-
-      const result = await model.generateContent(prompt);
-      const emailText = result.response.text();
-      
-      console.log("Drafted Email:", emailText);
-      return emailText;
+      const result = await askGemini(prompt);
+      setEmailDraft(result); // Pushes the drafted email to your UI text box
       
     } catch (error) {
-      console.error("Draft Email Error:", error);
+      console.error("Email Draft Error:", error);
+      setAiError("Failed to draft the email. Please try again.");
+    } finally {
+      setIsDrafting(false); // Turns off your loading spinner
     }
   };
 
@@ -379,26 +583,140 @@ export default function ClientWorkspace({ onBack }) {
     setNewNote('');
   };
 
-  const handleAnalyzeDeal = async (clientData) => {
+  const handleAnalyzeDeal = async (client) => {
+    if (!client) return;
+    
+    setIsAnalyzing(true);
+    setAiError(null);
+    setAnalysisResult(""); // Clear any previous analysis from the screen
+
     try {
-      const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
-      const model = genAI.getGenerativeModel({ 
-        model: "gemini-1.5-flash-latest",
-        generationConfig: { responseMimeType: "application/json" }
-      });
+      const prompt = `
+        You are an elite SalesOS CRM Strategist. 
+        Analyze this deal:
+        Company: ${client.name || client.Company}
+        Current Stage: ${client.status || client.Stage}
+        
+        Provide a concise, 3-point strategic action plan to move this deal to the next stage. Use clear bullet points and bold text for readability.
+      `;
 
-      const prompt = `Analyze the deal for ${clientData.name}. 
-      Return a JSON object with EXACTLY two keys: "painPoints" (an array of strings) and "strategy" (a string).`;
-
-      const result = await model.generateContent(prompt);
-      const analysisData = JSON.parse(result.response.text());
-      
-      // analysisData now contains { painPoints: [...], strategy: "..." }
-      console.log("Analysis:", analysisData);
-      return analysisData;
+      const result = await askGemini(prompt);
+      setAnalysisResult(result); // Pushes the AI text to your UI
       
     } catch (error) {
-      console.error("Deal Analysis Error:", error);
+      console.error("Analysis Error:", error);
+      setAiError("Failed to analyze the deal. Please try again.");
+    } finally {
+      setIsAnalyzing(false); // Turns off your loading spinner
+    }
+  };
+
+  const handleEnrichData = async (client) => {
+    if (!client || !client.name) return;
+    
+    setIsEnriching(true);
+    setAiError(null);
+
+    try {
+      // 1. The strict JSON prompt
+      const prompt = `
+        You are an elite corporate data enrichment API. 
+        Target Company: ${client.name || client.Company}
+        
+        Return ONLY a raw, valid JSON object with real-world data about this company. Do not use markdown ticks.
+        Format strictly as:
+        {
+          "industry": "Specific sector",
+          "headquarters": "City, Country",
+          "employeeCount": "e.g., 1k-5k, 10k+",
+          "description": "A punchy, 2-sentence summary of what they do and their market position."
+        }
+      `;
+
+      // 2. We pass 'true' as the second argument so our geminiApi knows we want JSON!
+      const resultText = await askGemini(prompt, true); 
+      
+      // 3. Clean and parse the data
+      const cleanedText = resultText.replace(/```json/gi, '').replace(/```/g, '').trim();
+      const enrichedData = JSON.parse(cleanedText);
+
+      // 4. UPDATE YOUR DATABASE
+      // 4. UPDATE YOUR DATABASE (Firestore)
+      // Make sure "clients" matches your actual Firebase collection name (it might be "deals" or "companies")
+      const clientRef = doc(db, "clients", client.id); 
+      
+      await updateDoc(clientRef, {
+        industry: enrichedData.industry,
+        headquarters: enrichedData.headquarters,
+        employeeCount: enrichedData.employeeCount,
+        description: enrichedData.description
+      });
+
+      // 5. UPDATE LOCAL UI (If you are passing a state updater function as a prop or from Zustand)
+      // If you have a Zustand store or local state setter, call it here to update the UI instantly.
+      // Example: updateClientState(client.id, enrichedData);
+
+      console.log("Successfully saved enriched data to Firebase!");
+      
+      // For now, let's just log it and show a success alert to prove it works
+      console.log("Enriched Data:", enrichedData);
+      alert(`Successfully enriched ${client.name}!\nIndustry: ${enrichedData.industry}\nHQ: ${enrichedData.headquarters}`);
+
+    } catch (error) {
+      console.error("Enrichment Error:", error);
+      setAiError("Failed to enrich company data. They might be too obscure.");
+    } finally {
+      setIsEnriching(false);
+    }
+  };
+
+  const handleProcessMeeting = async (client) => {
+    if (!client || !meetingNotes.trim()) return;
+    
+    setIsProcessingMeeting(true);
+    setAiError(null);
+    setMeetingResult(null); // Clear previous results
+
+    try {
+      const prompt = `
+        You are an elite Sales AI Assistant. 
+        Read these raw, messy meeting notes for the client: ${client.name || client.Company}.
+        Current Pipeline Stage: ${client.status || client.Stage}.
+        
+        Analyze the notes and return ONLY a raw, valid JSON object (do not use markdown ticks).
+        Format strictly as:
+        {
+          "painPoints": ["Extract specific point 1", "Extract specific point 2"],
+          "suggestedStage": "Proposal Sent", // Determine the new pipeline stage based on how the meeting went (e.g., Discovery Phase, Negotiation, Closed Won)
+          "emailDraft": "The complete text of a highly professional, polite follow-up email addressing their specific pain points."
+        }
+        
+        Meeting Notes:
+        "${meetingNotes}"
+      `;
+
+      // Pass 'true' so our fetch utility knows to request JSON
+      const resultText = await askGemini(prompt, true); 
+      
+      const cleanedText = resultText.replace(/```json/gi, '').replace(/```/g, '').trim();
+      const processedData = JSON.parse(cleanedText);
+
+      // 1. AUTOMATIC DATABASE UPDATE (Firestore)
+      const clientRef = doc(db, "clients", client.id); 
+      await updateDoc(clientRef, {
+        status: processedData.suggestedStage,
+        painPoints: processedData.painPoints // Saves the array of pain points to their profile
+      });
+
+      // 2. SHOW RESULTS IN UI
+      setMeetingResult(processedData);
+      setMeetingNotes(""); // Clear the input box so it's clean for next time
+
+    } catch (error) {
+      console.error("Meeting Processing Error:", error);
+      setAiError("Failed to process meeting notes. Please try again.");
+    } finally {
+      setIsProcessingMeeting(false);
     }
   };
 
@@ -457,6 +775,7 @@ export default function ClientWorkspace({ onBack }) {
       </div>
     );
   };
+  
 
   return (
     <div className="flex flex-col h-full bg-[#0B0F19]">
@@ -606,7 +925,18 @@ export default function ClientWorkspace({ onBack }) {
                   </div>
                 )}
               </div>
-
+              <button 
+  onClick={() => handleEnrichData(selectedClient)} 
+  disabled={isEnriching}
+  className="flex items-center gap-2 px-3 py-1 bg-purple-600 hover:bg-purple-700 text-white text-sm font-medium rounded-md transition-all shadow-md disabled:bg-gray-600"
+>
+  {isEnriching ? (
+    <span className="animate-pulse">✨ Searching Web...</span>
+  ) : (
+    <span>✨ Auto-Enrich Profile</span>
+  )}
+</button>
+              
               {/* AI STRATEGY BRIEF */}
               <div className="bg-[#111522] rounded-xl border border-gray-800 p-6 flex flex-col gap-6">
                 <div className="flex items-center justify-between">
@@ -674,6 +1004,27 @@ export default function ClientWorkspace({ onBack }) {
                   ))}
                 </div>
               </div>
+              {/* Only show this block if the client has enriched data */}
+{selectedClient.industry && (
+  <div className="mt-4 p-4 bg-gray-800 rounded-lg border border-gray-700 text-sm text-gray-300 grid grid-cols-2 gap-4">
+    <div>
+      <span className="font-semibold text-gray-400 block">Industry</span>
+      {selectedClient.industry}
+    </div>
+    <div>
+      <span className="font-semibold text-gray-400 block">Headquarters</span>
+      {selectedClient.headquarters}
+    </div>
+    <div>
+      <span className="font-semibold text-gray-400 block">Company Size</span>
+      {selectedClient.employeeCount}
+    </div>
+    <div className="col-span-2">
+      <span className="font-semibold text-gray-400 block">Overview</span>
+      {selectedClient.description}
+    </div>
+  </div>
+)}
             </div>
           </div>
         )}
@@ -739,11 +1090,33 @@ export default function ClientWorkspace({ onBack }) {
               <div className="flex items-center justify-between mb-6 shrink-0">
                 <div className="flex items-center gap-2 text-white"><MessageSquare size={18} /> <h3 className="font-bold text-lg">Meeting Notes</h3></div>
                 <div className="flex gap-3">
-                  <label className={`cursor-pointer flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${isProcessingAudio ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/50' : 'bg-[#1C2232] hover:bg-gray-800 text-indigo-400 border border-indigo-500/30'}`}>
-                    <Upload size={14} className={isProcessingAudio ? "animate-bounce" : ""} />
-                    {isProcessingAudio ? 'Analyzing Audio...' : 'Upload Audio'}
-                    <input type="file" accept="audio/*" onChange={handleAudioUpload} disabled={isProcessingAudio} className="hidden" />
-                  </label>
+                  <div className="flex gap-2">
+  {/* 1. Existing Audio Button */}
+  <label className={`cursor-pointer flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs font-bold transition-all ${isProcessingAudio ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/50' : 'bg-[#1C2232] hover:bg-gray-800 text-indigo-400 border border-indigo-500/30'}`}>
+    <Upload size={14} className={isProcessingAudio ? "animate-bounce" : ""} />
+    Audio
+    <input type="file" accept="audio/*" onChange={handleAudioUpload} disabled={isProcessingAudio} className="hidden" />
+  </label>
+
+  {/* 2. NEW: Upload Transcript (PDF/TXT) */}
+  <label className={`cursor-pointer flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs font-bold transition-all ${isProcessingAudio ? 'bg-green-600/20 text-green-400 border border-green-500/50' : 'bg-[#1C2232] hover:bg-gray-800 text-green-400 border border-green-500/30'}`}>
+    <FileText size={14} />
+    Transcript
+    <input type="file" accept=".txt,.pdf" onChange={handleScanNotes} disabled={isProcessingAudio} className="hidden" />
+  </label>
+
+  {/* 3. NEW: Scan Handwritten Notes (OCR/ICR) */}
+  <label className={`cursor-pointer flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs font-bold transition-all ${isProcessingAudio ? 'bg-orange-600/20 text-orange-400 border border-orange-500/50' : 'bg-[#1C2232] hover:bg-gray-800 text-orange-400 border border-orange-500/30'}`}>
+    <Camera size={14} />
+    Scan Notes
+    <input type="file" accept="image/*" onChange={handleScanNotes} disabled={isProcessingAudio} className="hidden" />
+  </label>
+
+  {/* Existing Maximize Button */}
+  <button onClick={() => setIsNotesExpanded(true)} className="p-1.5 text-gray-400 hover:text-white hover:bg-white/10 rounded-lg transition-colors" title="Expand Notes">
+    <Maximize2 size={16} />
+  </button>
+</div>
                   <button onClick={() => setIsNotesExpanded(true)} className="p-2 text-gray-400 hover:text-white hover:bg-white/10 rounded-lg transition-colors" title="Expand Notes">
                     <Maximize2 size={16} />
                   </button>
@@ -832,6 +1205,74 @@ export default function ClientWorkspace({ onBack }) {
       {showDealRoom && (
         <ClientPortal client={selectedClient} onClose={() => setShowDealRoom(false)} />
       )}
+      <div className="flex gap-4 mt-4">
+  {/* Deal Analyzer Button */}
+  <button 
+    onClick={() => handleAnalyzeDeal(selectedClient)} 
+    disabled={isAnalyzing}
+    className="px-4 py-2 bg-blue-600 text-white rounded disabled:bg-gray-400"
+  >
+    {isAnalyzing ? "Analyzing..." : "Analyze Deal"}
+  </button>
+
+  {/* Email Drafter Button */}
+  <button 
+    onClick={() => handleDraftEmail(selectedClient)} 
+    disabled={isDrafting}
+    className="px-4 py-2 bg-green-600 text-white rounded disabled:bg-gray-400"
+  >
+    {isDrafting ? "Drafting..." : "Draft Email"}
+  </button>
+</div>
+
+{/* Display the AI Results below the buttons if they exist */}
+{analysisResult && (
+  <div className="relative mt-4 p-5 bg-[#1e2330] text-gray-200 rounded-lg border border-gray-700 shadow-xl">
+    {/* Action Bar */}
+    <div className="absolute top-4 right-4 flex gap-2">
+      <button onClick={() => exportToPDF("Strategy Analysis", analysisResult, "Strategy.pdf")} className="p-1 hover:bg-gray-700 rounded text-xs text-blue-300">📄 PDF</button>
+      <button onClick={() => exportToPPT("Strategy Analysis", analysisResult, "Strategy.pptx")} className="p-1 hover:bg-gray-700 rounded text-xs text-orange-300">📊 PPT</button>
+      <button onClick={() => setAnalysisResult("")} className="p-1 hover:bg-red-900 rounded text-xs text-gray-400">✖</button>
     </div>
+    
+    <h3 className="text-blue-400 font-semibold mb-3 flex items-center gap-2">📊 Strategy Analysis</h3>
+    
+    {/* SCROLLING OPTION: Added max-height and overflow-y-auto */}
+    <div className="max-h-[300px] overflow-y-auto pr-2 custom-scrollbar text-sm leading-relaxed space-y-3">
+      <ReactMarkdown components={{
+          strong: ({node, ...props}) => <span className="font-bold text-white" {...props} />,
+          ul: ({node, ...props}) => <ul className="list-disc pl-5 space-y-1" {...props} />,
+      }}>
+        {analysisResult}
+      </ReactMarkdown>
+    </div>
+  </div>
+)}
+
+{emailDraft && (
+  <div className="relative mt-4 p-5 bg-[#1e2330] text-gray-200 rounded-lg border border-gray-700 shadow-xl">
+    <div className="absolute top-4 right-4 flex gap-2">
+      {/* DIRECT SEND OPTION: Opens user's default email client */}
+      <button 
+        onClick={() => window.open(`mailto:?subject=Following Up&body=${encodeURIComponent(emailDraft)}`)}
+        className="p-1 hover:bg-green-900 rounded text-xs text-green-300"
+      >
+        🚀 Send
+      </button>
+      <button onClick={() => exportToPDF("Email Draft", emailDraft, "Email.pdf")} className="p-1 hover:bg-gray-700 rounded text-xs text-blue-300">📄 PDF</button>
+      <button onClick={() => setEmailDraft("")} className="p-1 hover:bg-red-900 rounded text-xs text-gray-400">✖</button>
+    </div>
+
+    <h3 className="text-green-400 font-semibold mb-3 flex items-center gap-2">✉️ Email Draft</h3>
+    
+    <div className="max-h-[300px] overflow-y-auto pr-2 custom-scrollbar text-sm leading-relaxed whitespace-pre-wrap">
+      <ReactMarkdown>{emailDraft}</ReactMarkdown>
+    </div>
+  </div>
+)}
+
+{aiError && <p className="text-red-500 mt-2">{aiError}</p>}
+    </div>
+    
   );
 }

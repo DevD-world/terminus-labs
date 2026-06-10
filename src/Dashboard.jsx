@@ -8,8 +8,8 @@ import {
   DollarSign, IndianRupee, TrendingUp, PieChart,
   Building2, MapPin, Loader2, Mic, Video, Clock, Plus, BookOpen, User, Settings, Globe, Monitor, Shield
 } from 'lucide-react';
-import { collection, onSnapshot, query, addDoc, serverTimestamp, doc, deleteDoc, updateDoc, arrayUnion, setDoc, where } from 'firebase/firestore';
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { collection, onSnapshot, query, addDoc, serverTimestamp, doc, deleteDoc, updateDoc, arrayUnion, setDoc, where, getDocs } from 'firebase/firestore';
+import { askGemini } from './lib/geminiApi';
 import { db, auth, secondaryAuth } from './lib/firebase';
 import { initializeApp } from 'firebase/app';
 import { signOut, getAuth, createUserWithEmailAndPassword } from 'firebase/auth';
@@ -46,6 +46,8 @@ export default function SalesOS() {
   // --- VOICE ASSISTANT STATES ---
   const [isRecording, setIsRecording] = useState(false);
   const [isProcessingVoice, setIsProcessingVoice] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [chatInputText, setChatInputText] = useState("");
   
   const [isGrantModalOpen, setIsGrantModalOpen] = useState(false);
   const [dealToGrantAccess, setDealToGrantAccess] = useState(null);
@@ -61,6 +63,66 @@ export default function SalesOS() {
   // --- GLOBAL MEETING HUB STATES ---
   const [isMeetingModalOpen, setIsMeetingModalOpen] = useState(false);
   const [newGlobalMeeting, setNewGlobalMeeting] = useState({ clientId: '', text: '', date: '' });
+  const [morningBriefing, setMorningBriefing] = useState([]);
+  const [isGeneratingBriefing, setIsGeneratingBriefing] = useState(true);
+  const [globalClients, setGlobalClients] = useState([]);
+
+  // We use a useEffect so this runs automatically when the dashboard loads
+  useEffect(() => {
+    const generateMorningBriefing = async () => {
+      try {
+        // 1. Grab every client from your database
+        const querySnapshot = await getDocs(collection(db, "clients"));
+        const allClients = querySnapshot.docs.map(doc => ({
+          id: doc.id,
+          ...doc.data()
+        }));
+        setGlobalClients(allClients);
+
+        // If database is empty, stop here
+        if (allClients.length === 0) {
+          setIsGeneratingBriefing(false);
+          return; 
+        }
+
+        // 2. Condense the data so we don't overload the AI prompt
+        const pipelineSummary = allClients.map(c => 
+          `Client: ${c.name || c.Company} | Stage: ${c.status || c.Stage} | Notes: ${c.notes ? c.notes.length : 0} logs`
+        ).join('\n');
+
+        // 3. The Manager Prompt
+        const prompt = `
+          You are an elite Sales Director. Review this raw CRM pipeline data:
+          ${pipelineSummary}
+          
+          Identify the 3 most critical, high-priority actions the sales rep must take today. 
+          Prioritize deals stuck in 'Negotiation', 'Proposal Sent', or 'Discovery'.
+          
+          Return ONLY a raw, valid JSON array of objects. Format strictly as:
+          [
+            {
+              "client": "Company Name",
+              "action": "A sharp, one-sentence instruction (e.g., 'Follow up on the pending proposal.')",
+              "urgency": "High" or "Medium"
+            }
+          ]
+        `;
+
+        const resultText = await askGemini(prompt, true);
+        const cleanedText = resultText.replace(/```json/gi, '').replace(/```/g, '').trim();
+        const parsedBriefing = JSON.parse(cleanedText);
+
+        setMorningBriefing(parsedBriefing);
+
+      } catch (error) {
+        console.error("Failed to generate morning briefing:", error);
+      } finally {
+        setIsGeneratingBriefing(false);
+      }
+    };
+
+    generateMorningBriefing();
+  }, []); // Empty dependency array means it runs once on mount
 
   const handleScheduleGlobalMeeting = async (e) => {
     e.preventDefault();
@@ -636,6 +698,85 @@ export default function SalesOS() {
       </div>
     </header>
   );
+  <div className="max-w-7xl mx-auto mb-8">
+  <div className="bg-gradient-to-r from-[#111522] to-[#1a1f30] rounded-xl border border-gray-800 p-6 shadow-2xl relative overflow-hidden">
+    
+    {/* Subtle background glow effect */}
+    <div className="absolute top-0 right-0 w-64 h-64 bg-blue-600/5 rounded-full blur-3xl pointer-events-none"></div>
+
+    <div className="flex items-center gap-3 mb-5 relative z-10">
+      <span className="p-2 bg-blue-500/20 text-blue-400 rounded-lg">
+        🌅
+      </span>
+      <div>
+        <h2 className="text-xl font-bold text-white">Daily Intelligence Briefing</h2>
+        <p className="text-xs text-gray-400">AI-generated priorities based on your live pipeline</p>
+      </div>
+    </div>
+
+    {isGeneratingBriefing ? (
+      <div className="flex items-center gap-3 text-gray-400 text-sm py-4 animate-pulse">
+        <div className="w-5 h-5 border-2 border-blue-500/50 border-t-transparent rounded-full animate-spin"></div>
+        Analyzing entire database...
+      </div>
+    ) : morningBriefing.length > 0 ? (
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 relative z-10">
+        {morningBriefing.map((task, index) => (
+          <div key={index} className="bg-[#0d1117]/80 backdrop-blur-sm p-4 rounded-lg border border-gray-700/50 hover:border-blue-500/30 transition-colors cursor-pointer"
+               // Optional: If you click a task, it opens that client!
+               onClick={() => {
+                 // Find the client in your state and open them
+                 // onSelectClient(allClients.find(c => c.name === task.client))
+               }}>
+            <div className="flex justify-between items-start mb-2">
+              <span className="font-bold text-gray-200">{task.client}</span>
+              <span className={`text-[10px] uppercase font-bold px-2 py-1 rounded shadow-inner ${
+                task.urgency === 'High' 
+                  ? 'bg-red-900/30 text-red-400 border border-red-800/50' 
+                  : 'bg-yellow-900/30 text-yellow-400 border border-yellow-800/50'
+              }`}>
+                {task.urgency}
+              </span>
+            </div>
+            <p className="text-sm text-gray-400 leading-relaxed">{task.action}</p>
+          </div>
+        ))}
+      </div>
+    ) : (
+      <p className="text-gray-500 text-sm">Your pipeline is clear. No urgent actions required today.</p>
+    )}
+  </div>
+</div>
+  const handleVoiceInput = () => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      alert("Your browser does not support voice input. Try Google Chrome.");
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.continuous = false;
+    recognition.interimResults = false;
+    recognition.lang = 'en-US';
+
+    recognition.onstart = () => setIsListening(true);
+    
+    recognition.onresult = (event) => {
+      const transcript = event.results[0][0].transcript;
+      
+      // Update the chat input text state with what you said
+      setChatInputText(transcript); 
+    };
+
+    recognition.onerror = (event) => {
+      console.error("Speech recognition error", event.error);
+      setIsListening(false);
+    };
+
+    recognition.onend = () => setIsListening(false);
+
+    recognition.start();
+  };
 
   return (
     <div className="flex h-screen bg-[#0B0F19] text-gray-200 font-sans overflow-hidden relative">
@@ -1380,6 +1521,7 @@ export default function SalesOS() {
           
           {/* NEW DRIVE-TIME MIC BUTTON */}
           <button 
+            onClick={handleVoiceInput}
             onClick={handleToggleRecording} 
             disabled={isProcessingVoice}
             className={`flex items-center justify-center w-14 h-14 text-white rounded-full shadow-2xl transition-all duration-300 border ${
@@ -1418,6 +1560,11 @@ export default function SalesOS() {
         hrNotifications={hrNotifications}
         pipelineStats={pipelineStats}
         userRole={currentUserRole || 'employee'}
+        onSelectClient={setSelectedClient} 
+        externalInput={chatInputText} 
+        setExternalInput={setChatInputText}
+        globalDatabase={globalClients}
+        
       />
     </div>
   );

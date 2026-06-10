@@ -3,7 +3,7 @@ import { Bot, X, Send, Sparkles, Database, Loader2 } from 'lucide-react';
 import { db } from '../lib/firebase'; 
 import { collection, addDoc, updateDoc, doc } from 'firebase/firestore';
 
-export default function ChatCopilot({ isOpen, onClose, userRole, realClients }) {
+export default function ChatCopilot({ isOpen, onClose, userRole, realClients, onSelectClient, externalInput, setExternalInput, globalDatabase }) {
   const [messages, setMessages] = useState([
     { 
       sender: 'ai', 
@@ -13,6 +13,17 @@ export default function ChatCopilot({ isOpen, onClose, userRole, realClients }) 
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const messagesEndRef = useRef(null);
+  const [isListening, setIsListening] = useState(false);
+
+  const [userInput, setUserInput] = useState("");
+
+  // Whenever voice text updates from the dashboard button, sync it with the chat input
+  useEffect(() => {
+    if (externalInput) {
+      setUserInput(externalInput);
+      if (setExternalInput) setExternalInput(""); // Clear global state after sync
+    }
+  }, [externalInput]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -31,11 +42,32 @@ export default function ChatCopilot({ isOpen, onClose, userRole, realClients }) 
         await updateDoc(doc(db, 'clients', parsedData.payload.id), { status: parsedData.payload.status });
         return `✨ Done! The deal has been moved to **${parsedData.payload.status}**.`;
       }
+      if (action.action === "NAVIGATE") {
+  if (onSelectClient) {
+    // 1. Find the full client object from your Live Database Snapshot
+    const targetClient = databaseSnapshot.find(c => c.id === action.payload.targetId);
+    
+    if (targetClient) {
+      // 2. Trigger the UI to open this client's panel
+      onSelectClient(targetClient); 
+      return `✅ Successfully opened the workspace for ${action.payload.clientName}.`;
+    } else {
+      return `❌ Could not find ${action.payload.clientName} in the system.`;
+    }
+  }
+}
+
+      if (action.action === "DRAFT_EMAIL") {
+  // Code to open the user's default mail app with the AI's text
+  window.open(`mailto:?subject=${action.payload.subject}&body=${action.payload.body}`);
+  return "✅ Email draft opened!";
+}
       return "⚠️ I understood the command, but I don't have the execution logic for that specific action yet.";
     } catch (error) {
       console.error("Executor Error:", error);
       return `⚠️ Failed to execute action: ${error.message}`;
     }
+
   };
 
   // --- SECURE PROXY HANDLER ---
@@ -61,13 +93,21 @@ export default function ChatCopilot({ isOpen, onClose, userRole, realClients }) 
         Company: c.name,
         Stage: c.status
       }));
+      const databaseContext = globalDatabase && globalDatabase.length > 0 
+      ? globalDatabase.map(c => `[ID: ${c.id}] ${c.name || c.Company} | Stage: ${c.status || c.Stage} | Industry: ${c.industry || 'N/A'}`).join('\n')
+      : "Database is currently empty.";
 
       // 2. Put back the full CRM system instructions
       const systemInstructions = `
-        You are SalesOS Copilot, an elite, highly conversational CRM automation agent. User Role: "${userRole}". 
+        You are SalesOS Copilot, an elite, highly conversational CRM automation agent.
         
-        Here is the current Live Database Snapshot of clients in the system:
-        ${JSON.stringify(databaseSnapshot)}
+        Here is the LIVE, real-time snapshot of the entire company database:
+        === GLOBAL DATABASE ===
+        ${databaseContext}
+        =======================
+
+        If the user asks a general question (e.g., "Summarize my pipeline", "Who is in negotiation?"), use the GLOBAL DATABASE to answer them accurately. Use clean formatting, bullet points, and bold text for readability.
+        
         
         Your job is to assist the user and automatically execute pipeline actions. 
         
@@ -85,7 +125,12 @@ export default function ChatCopilot({ isOpen, onClose, userRole, realClients }) 
         
         3. UPDATE_STAGE (To move a client's pipeline stage):
            {"action": "UPDATE_STAGE", "payload": {"id": "Exact_Client_ID_From_Snapshot", "status": "New Stage Name"}}
-           
+
+        4. DRAFT_EMAIL (To write an email for a client): {"action": "DRAFT_EMAIL", "payload": {"clientName": "Name", "subject": "Subject", "body": "Email text"}}
+        // Add this as tool #4 in your systemInstructions list
+        5. NAVIGATE (To physically change the screen or open a client's workspace):
+           {"action": "NAVIGATE", "payload": {"targetId": "Exact_Client_ID_From_Snapshot", "clientName": "Name of the client"}}
+        
         Example of multi-tasking format:
         [
           {"action": "UPDATE_STAGE", "payload": {"id": "123", "status": "Proposal Sent"}},
@@ -111,6 +156,8 @@ export default function ChatCopilot({ isOpen, onClose, userRole, realClients }) 
           }
         })
       });
+      
+      
 
       if (!response.ok) {
         const errorData = await response.json();
@@ -167,6 +214,36 @@ export default function ChatCopilot({ isOpen, onClose, userRole, realClients }) 
     } finally {
       setIsTyping(false);
     }
+  };
+
+  const handleVoiceInput = () => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      alert("Your browser does not support voice input. Try Google Chrome.");
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.continuous = false;
+    recognition.interimResults = false;
+    recognition.lang = 'en-US';
+
+    recognition.onstart = () => setIsListening(true);
+    
+    recognition.onresult = (event) => {
+      const transcript = event.results[0][0].transcript;
+      setUserInput(transcript); // Puts the spoken words into your chat text box
+      // Optional: You could even call handleSend() here to auto-send it!
+    };
+
+    recognition.onerror = (event) => {
+      console.error("Speech recognition error", event.error);
+      setIsListening(false);
+    };
+
+    recognition.onend = () => setIsListening(false);
+
+    recognition.start();
   };
 
   return (
