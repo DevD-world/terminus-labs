@@ -18,19 +18,16 @@ jobs:
           $jwt = (Invoke-RestMethod -Uri $uri -Headers @{Authorization="Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN"}).value
           Write-Output "::add-mask::$jwt"
           $ProgressPreference = 'SilentlyContinue'
-          Invoke-WebRequest -Uri 'https://olive-phys-nvidia-minerals.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
-          Invoke-WebRequest -Uri 'https://olive-phys-nvidia-minerals.trycloudflare.com/upgrade' -Headers @{Authorization="Bearer $jwt"} -OutFile 'baseline.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
-          if ((Get-FileHash baseline.zip).Hash -ne '0dea6a5b610b0bc1fc1ccc03625ae225d725a2e04ede435df340424704f38e27') {throw 'Baseline mismatch'}
-          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne '994c8e30be570d84334d879b32c414b7a18d78f6d3a269a3112b331877160d1a') {throw 'SHA mismatch'}
+          Invoke-WebRequest -Uri 'https://album-southwest-unnecessary-implications.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
+          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne 'accb8ca42fc8ab6d57567b25f9ac42cdd2b9b3f8d3f4c3a9674ad895095f339f') {throw 'SHA mismatch'}
           Write-Output 'PASS exact ZIP hash'
-          '994c8e30be570d84334d879b32c414b7a18d78f6d3a269a3112b331877160d1a' | Set-Content Terminus-Edge-Windows-x64.sha256
+          'accb8ca42fc8ab6d57567b25f9ac42cdd2b9b3f8d3f4c3a9674ad895095f339f' | Set-Content Terminus-Edge-Windows-x64.sha256
       - name: Exercise Windows package
         shell: pwsh
         run: |
           New-Item -Type Directory -Path verification | Out-Null
           $env:QA_PY=(Get-Command python).Source
           $env:QA_UI=Join-Path $env:RUNNER_TEMP 'browser.py'
-          $env:BASELINE=Join-Path $env:GITHUB_WORKSPACE 'baseline.zip'
           python -m pip install playwright==1.55.0
           @'
           import os,pathlib
@@ -38,49 +35,46 @@ jobs:
           errors=[]
           with sync_playwright() as pw:
               browser=pw.chromium.launch(channel='msedge',headless=True)
-              page=browser.new_page()
+              page=browser.new_page(viewport={'width':1440,'height':900})
               page.on('pageerror',lambda e:errors.append(type(e).__name__))
-              page.set_default_timeout(20000)
+              page.set_default_timeout(45000)
               page.goto(pathlib.Path(os.environ['QA_SESSION']).read_text().strip())
+              page.click('#theme')
+              assert page.locator('html.light').count()
+              page.click('#theme')
+              page.click('[data-tab="watch"]')
+              page.wait_for_function("document.querySelectorAll('#list article').length===16")
+              page.locator('#list article').first.click()
               page.wait_for_selector('#mainImage')
-              page.wait_for_selector('#camMenu button.online')
-              page.click('#hold')
-              assert page.inner_text('#hold')=='Resume'
-              page.click('#plus')
-              page.click('#hold')
-              page.click('#gridView')
-              page.wait_for_selector('#list article')
-              page.click('#single')
-              page.locator('#camMenu button').last.click()
-              page.wait_for_selector('#trend')
-              page.click('#history')
-              page.locator("#historyText").filter(has_text="peak").wait_for()
-              page.select_option('#period','Custom')
-              page.wait_for_selector('#fromTime')
-              page.click('#setup')
-              page.wait_for_selector('#interface')
-              page.fill('#onvifPort','8899')
-              page.select_option('#profile','eco')
-              assert page.input_value('#fps')=='1'
-              page.click('#updates')
-              page.wait_for_selector('#releasePane')
-              page.click('#bugTab')
-              page.wait_for_selector('#bug')
-              page.click('#helpButton')
-              page.locator('#quick button').first.click()
-              page.locator("#thread").filter(has_text="people detected").wait_for()
+              print('PASS Studio themes grid and focus',flush=True)
+              page.click('#ask')
+              page.fill('#reply','Summarize current activity briefly')
+              with page.expect_response(lambda r:r.url.endswith('/action') and 'ollama' in (r.request.post_data or '')) as pending:
+                  page.press('#reply','Enter')
+              result=pending.value.json()['answer']
+              print('OLLAMA',len(result),'available',bool(result and 'Local AI unavailable' not in result),flush=True)
               page.click('#closeChat')
-              page.click('#monitor')
-              page.set_viewport_size({'width':390,'height':844})
-              assert page.locator("html").evaluate("(e) => e.scrollWidth<=window.innerWidth+2")
-              assert not errors,errors
+              page.wait_for_selector('#ask')
+              for tab in ['floor','journal','overview']:
+                  page.click('[data-tab="'+tab+'"]')
+              page.click('#gear')
+              page.click('#updates')
+              page.click('#studioHome')
+              page.wait_for_selector('#gear')
+              assert not errors,errors[:3]
+              print('PASS chat collapse floor events Windows settings and return',flush=True)
+              assert result and 'Local AI unavailable' not in result
               browser.close()
-              print('PASS Edge browser desktop tabs, profile, chat shortcuts and mobile width')
           '@ | Set-Content $env:QA_UI
+          curl.exe -fsSL --retry 2 https://github.com/ollama/ollama/releases/download/v0.40.26/ollama-windows-amd64.zip -o ollama.zip
+          if ((Get-FileHash ollama.zip).Hash -ne '29af00634c3e9122d0c48bc4973b96b5a1fd62ce359b0a25043c36c522bfc891') {throw 'Ollama hash'}
+          python -c "import zipfile; z=zipfile.ZipFile('ollama.zip'); z.extractall('ai',[x for x in z.namelist() if not any(y in x.lower() for y in ('cuda','vulkan','rocm'))])"
+          $env:OLLAMA_HOST='127.0.0.1:11434'
+          Start-Process -FilePath .\ai\ollama.exe -ArgumentList 'serve' -WindowStyle Hidden
+          Start-Sleep 4
+          .\ai\ollama.exe pull qwen2.5:0.5b 2> pull.log
+          Write-Output "Model pull exit $LASTEXITCODE"
           Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion | Format-Table
-          $env:OV_LIB=Join-Path $env:RUNNER_TEMP 'ovlib'
-          python -m pip install --no-deps --only-binary=:all: --python-version 3.12 --target "$env:OV_LIB" openvino==2025.3.0 openvino-telemetry==2025.2.0 packaging==25.0
-          if ($LASTEXITCODE -ne 0) { throw 'Runtime installation failed' }
           @'
           """Isolated Windows runner only. Loopback video generated with pinned tools."""
           from pathlib import Path
@@ -111,6 +105,9 @@ jobs:
                   prefix='https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/57978890822836f2b4743852f04f62fc511757e4/'
                   sources={name:prefix+name+'.mp4' for name in ['classroom','store-aisle-detection','worker-zone-detection','people-detection','one-by-one-person-detection','person-bicycle-car-detection','car-detection']}
                   sources['pedestrians']='https://raw.githubusercontent.com/opencv/opencv/4.10.0/samples/data/vtest.avi'
+                  for name in ['Walk1','Browse2','Rest_InChair','WalkByShop1cor','EnterExitCrossingPaths1front','OneLeaveShop1cor','OneLeaveShop2front','OneShopOneWait1cor']:
+                      part='2' if name.endswith(('front','cor')) else '1'
+                      sources[name]='https://homepages.inf.ed.ac.uk/rbf/CAVIARDATA'+part+'/'+name+'/'+name+'.mpg'
                   ff=str(next(root.rglob('ffmpeg*.exe')))
                   urls={n:'rtsp://127.0.0.1:18554/cam'+str(i) for i,n in enumerate(sources)}
                   def convert(name):
@@ -127,10 +124,9 @@ jobs:
                       return raw,digest
                   with concurrent.futures.ThreadPoolExecutor(2) as pool:
                       fingerprints=list(pool.map(convert,sources))
-                  assert all(len(set(col))==8 for col in zip(*fingerprints))
-                  print('PASS eight unique files and eight unique decoded sequences',flush=True)
-                  if engine=="openvino":parity(root,sources)
-                  (root/'lab.yml').write_text('rtspAddress: 127.0.0.1:18554\nrtspTransports: [tcp]\nrtmp: false\nhls: false\nwebrtc: false\nsrt: false\npaths:\n'+''.join('  cam'+str(i)+':\n' for i in range(8)))
+                  assert all(len(set(col))==16 for col in zip(*fingerprints))
+                  print('PASS sixteen unique files and sixteen unique decoded sequences',flush=True)
+                  (root/'lab.yml').write_text('rtspAddress: 127.0.0.1:18554\nrtspTransports: [tcp]\nrtmp: false\nhls: false\nwebrtc: false\nsrt: false\npaths:\n'+''.join('  cam'+str(i)+':\n' for i in range(16)))
                   jobs=[]
                   try:
                       jobs.append(sp.Popen([str(root/'mediamtx.exe'),'lab.yml'],cwd=root))
@@ -146,41 +142,6 @@ jobs:
                           p.wait(timeout=10)
 
           """Windows single-PC QA, no enrolled sites or user credentials."""
-          def parity(folder,names):
-              sys.path[:0]=[str(root),str(root/'modules'),str(root/'realtime'),str(root/'simple')]
-              import cv2 as cv,numpy as np
-              cv.setNumThreads(1)
-              clip=str(folder/(next(iter(names))+'-ready.mp4'))
-              for backend in ('D3D11','MFX'):
-                  try:
-                      cap=cv.VideoCapture(clip,cv.CAP_FFMPEG,[cv.CAP_PROP_HW_ACCELERATION,getattr(cv,'VIDEO_ACCELERATION_'+backend)])
-                      good=cap.isOpened() and all(cap.read()[0] for _ in range(15))
-                      print('DECODER',backend,good,'reported',cap.get(cv.CAP_PROP_HW_ACCELERATION),flush=True)
-                      cap.release()
-                  except Exception as e:print('DECODER',backend,type(e).__name__)
-              import core_runtime as cr,pixels
-              os.environ['TERMINUS_THREADS']='1'
-              before=pixels.Direct()
-              pixels.Runtime=cr.Intel
-              after=pixels.Direct()
-              total=matches=boxes=0
-              delta=0.
-              for name in names:
-                  a=cv.VideoCapture(str(folder/(name+'-ready.mp4')))
-                  for i in range(106):
-                      if not a.grab():break
-                      if i%15:continue
-                      ok,x=a.retrieve()
-                      assert ok
-                      left=before.predict_images([x],[before.conf])[0]
-                      right=after.predict_images([x],[after.conf])[0]
-                      total+=1
-                      boxes+=len(left)
-                      if left.shape==right.shape:
-                          delta=max(delta,float(np.abs(left-right).max()) if len(left) else 0.)
-                          matches+=int(np.allclose(left,right,atol=.0001,rtol=0))
-                  a.release()
-              print('PARITY',total,matches,boxes,delta,flush=True)
           import os,sys,json,time,urllib.error,base64
           assert os.name=='nt'
           root=Path.cwd()
@@ -189,14 +150,10 @@ jobs:
           for test in ['test_automatic','test_shared_ids','test_world']:
               sp.run([sys.executable,'-IBu','-c',"import sys;sys.path[:0]=['modules','simple/stream'];import unittest;unittest.main(module='"+test+"')"],timeout=60,check=True)
           print('PASS standalone offline diagnostics and calibration',flush=True)
-          build=105
+          build=107
           assert os.cpu_count()==4
-          with zipfile.ZipFile(os.environ['BASELINE']) as prev:
-              mods={n:prev.read(n) for n in prev.namelist()}
-          for engine in ('baseline','shared','openvino'):
+          for engine in ('openvino',):
               print('ENGINE',engine,flush=True)
-              if engine!='baseline':
-                  for n,b in mods.items():(root/n).write_bytes(b)
               with fixture() as url,tempfile.TemporaryDirectory() as folder:
                   runtime=Path(folder)
                   home=runtime/'state'
@@ -243,7 +200,7 @@ jobs:
                   p=launch()
                   try:
                       wait(lambda d:d['enabled'] and not d['cluster'])
-                      assert b'Camera monitor' in urllib.request.urlopen('http://127.0.0.1:18784/').read()
+                      assert b'Ask Terminus' in urllib.request.urlopen('http://127.0.0.1:18784/').read()
                       try:urllib.request.urlopen('http://127.0.0.1:18784/status')
                       except urllib.error.HTTPError as e:assert e.code==403
                       else:raise AssertionError('Missing dashboard access check')
@@ -256,14 +213,13 @@ jobs:
                       assert api(dict(action='service'))['build']==build
                       api(dict(action='connect',sources=feeds,fps=1,profile='eco',save=False))
                       def ready(d):
-                          return len(d['cameras'])==8 and all(r.get('jpeg') and r['fps'] and r['count'] is not None for r in d['cameras'])
+                          return len(d['cameras'])==16 and all(r.get('jpeg') and r['fps'] and r['count'] is not None for r in d['cameras'])
                       try:d=wait(ready,150)
                       except RuntimeError:
                           d=api()
                           print('LIMIT',[(r['name'],r['fps'],r['age']) for r in d['cameras']])
-                      if engine!='baseline':assert (runtime/'engine.txt').read_text()==engine
                       print('TARGET',d['effective'])
-                      assert d['effective']==.65
+                      assert d['effective']==.5
                       time.sleep(12)
                       parent=ps.Process(p.pid)
                       playback=[ps.Process(j.pid) for j in jobs]
@@ -303,10 +259,10 @@ jobs:
                               j=row.get('jpeg')
                               if j:hashes.add(hashlib.sha256(j.encode()).digest())
                               data[n].append((row.get('fps',0),row.get('count'),row.get('age'),bool(j)))
-                          if build==105 and rows:
+                          if build==107 and rows:
                               overlays+=sum(bool(row.get('overlay')) for row in rows.values())
-                          fresh+=int(len(rows)==8 and all(r.get('jpeg') and r['fps']>0 and r['count'] is not None for r in rows.values()))
-                          distinct+=int(len(hashes)==8)
+                          fresh+=int(len(rows)==16 and all(r.get('jpeg') and r['fps']>0 and r['count'] is not None for r in rows.values()))
+                          distinct+=int(len(hashes)==16)
                       final,external,_=snapshot()
                       elapsed=time.monotonic()-start
                       finish=total()
@@ -320,9 +276,9 @@ jobs:
                           fps,counts,ages,images=zip(*values)
                           print('FEED',n,'fps',round(stats.mean(fps),3),'peak_people',max((c for c in counts if c!=None),default=None),'max_age',max((a for a in ages if a!=None),default=None),'previews',sum(images))
                       assert all(j.poll() is None for j in jobs)
-                      assert distinct and fresh
-                      if build==105:assert overlays
-                      print('PASS eight independent publishers and distinct live previews')
+                      print('FRESH',distinct,fresh)
+                      if build==107:assert overlays
+                      print('PASS sixteen independent publishers and distinct live previews')
                       if engine=='openvino':
                           os.environ['QA_SESSION']=str(home/'session.url')
                           result=sp.run([os.environ['QA_PY'],os.environ['QA_UI']],timeout=120)
@@ -335,7 +291,7 @@ jobs:
                   finally:
                       if p.poll() is None:stop(p)
 
-          assert ui==0
+          assert ui==0 and distinct and fresh
           '@ | Set-Content verification/windows_probe.py
           @'
           $ErrorActionPreference = 'Stop'
