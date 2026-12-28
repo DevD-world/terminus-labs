@@ -51,14 +51,14 @@ jobs:
               assert page.locator('html.light').count()
               page.click('#theme')
               assert page.locator('#floor').count()==0
-              page.wait_for_function("document.querySelectorAll('#list article').length===16")
+              expect(page.locator('#list article')).to_have_count(16,timeout=40000)
               page.select_option('#group','5')
-              page.wait_for_function("document.querySelectorAll('#list article').length===4")
+              expect(page.locator('#list article')).to_have_count(4,timeout=40000)
               page.locator('#list article').nth(2).click()
               page.wait_for_selector('#stage')
               page.click('#gridMode')
               page.select_option('#group','0')
-              page.wait_for_function("document.querySelectorAll('#list article').length===16")
+              expect(page.locator('#list article')).to_have_count(16,timeout=40000)
               page.locator('#list article.online').first.click()
               page.wait_for_selector('#mainImage')
               assert page.locator('#mainImage').evaluate('(img)=>img.naturalWidth')>0
