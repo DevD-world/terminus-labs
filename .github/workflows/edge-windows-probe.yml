@@ -19,14 +19,54 @@ jobs:
           Write-Output "::add-mask::$jwt"
           $ProgressPreference = 'SilentlyContinue'
           Invoke-WebRequest -Uri 'https://mere-venture-paperbacks-encouraged.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
-          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne '22ffc5462df9ff9147b25f3b58cdd96ac90bc81307c3b4b7ccae9970f436620e') {throw 'SHA mismatch'}
+          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne 'ecea51e001a1b14a8523bab65f94758bd3b1809ca66eab9c8d437b4e8b866767') {throw 'SHA mismatch'}
           Write-Output 'PASS exact ZIP hash'
-          '22ffc5462df9ff9147b25f3b58cdd96ac90bc81307c3b4b7ccae9970f436620e' | Set-Content Terminus-Edge-Windows-x64.sha256
+          'ecea51e001a1b14a8523bab65f94758bd3b1809ca66eab9c8d437b4e8b866767' | Set-Content Terminus-Edge-Windows-x64.sha256
       - name: Exercise Windows package
         shell: pwsh
         run: |
           New-Item -Type Directory -Path verification | Out-Null
           @'
+          """Isolated Windows runner only. Loopback video generated with pinned tools."""
+          from pathlib import Path
+          import tempfile,subprocess as sp,hashlib,zipfile,urllib.request,time,contextlib
+
+          def fetch(url,expected,folder):
+              with tempfile.TemporaryFile() as stream:
+                  with urllib.request.urlopen(url,timeout=60) as r:
+                      digest=hashlib.sha256()
+                      while True:
+                          data=r.read(1024*1024)
+                          if not data: break
+                          digest.update(data)
+                          stream.write(data)
+                  if digest.hexdigest()!=expected: raise RuntimeError('Fixture checksum mismatch')
+                  with zipfile.ZipFile(stream) as z:
+                      z.extractall(folder)
+
+          @contextlib.contextmanager
+          def fixture():
+              with tempfile.TemporaryDirectory() as folder:
+                  root=Path(folder)
+                  fetch('https://github.com/bluenviron/mediamtx/releases/download/v1.23.0/mediamtx_v1.23.0_windows_amd64.zip',
+                        '4bd2a2d5347c9644faa1479aacfb6bd7d376870f4b27a60de829ac8d3c5a1534',root)
+                  fetch('https://files.pythonhosted.org/packages/2c/c6/fa760e12a2483469e2bf5058c5faff664acf66cadb4df2ad6205b016a73d/imageio_ffmpeg-0.6.0-py3-none-win_amd64.whl',
+                        '02fa47c83703c37df6bfe4896aab339013f62bf02c5ebf2dce6da56af04ffc0a',root)
+                  (root/'lab.yml').write_text('rtspAddress: 127.0.0.1:18554\nrtspTransports: [tcp]\nrtmp: false\nhls: false\nwebrtc: false\nsrt: false\npaths:\n  lab:\n')
+                  url='rtsp://127.0.0.1:18554/lab'
+                  jobs=[]
+                  try:
+                      jobs.append(sp.Popen([str(root/'mediamtx.exe'),'lab.yml'],cwd=root))
+                      time.sleep(2)
+                      jobs.append(sp.Popen([str(next(root.rglob('ffmpeg*.exe'))),'-loglevel','error','-re','-f','lavfi','-i','testsrc2=size=856x480:rate=15','-c:v','libx264','-preset','ultrafast','-g','15','-f','rtsp','-rtsp_transport','tcp',url],cwd=root))
+                      time.sleep(3)
+                      if any(p.poll()!=None for p in jobs): raise RuntimeError('Synthetic video failed')
+                      yield url
+                  finally:
+                      for p in reversed(jobs):
+                          p.terminate()
+                          p.wait(timeout=10)
+
           """Run with the extracted package's own interpreter inside a disposable Windows VM."""
           import os,sys,tempfile,subprocess as sp,time,urllib.request,urllib.error,json,signal
           from pathlib import Path
@@ -63,6 +103,28 @@ jobs:
                       if d['enabled'] and not d['offline']:break
                       time.sleep(1)
                   require(d['enabled'] and not d['offline'],'live signed enable')
+                  with fixture() as url:
+                      api(dict(action='connect',sources={'Front':url},fps=5,save=False))
+                      for _ in range(100):
+                          time.sleep(1)
+                          d=api()
+                          if d['cameras'] and d['cameras'][0]['count'] is not None: break
+                      require(d['cameras'] and d['cameras'][0]['count'] is not None,'fresh H264 RTSP frames')
+                      time.sleep(15)
+                      stats=api()['cameras'][0]
+                      require(stats['count'] is not None and stats['fps']>0,'sustained feed')
+                      print('Observed FPS',stats['fps'],'processing ms',stats['ms'])
+                      for target in (False,True):
+                          deadline=time.monotonic()+270
+                          while time.monotonic()<deadline:
+                              d=api()
+                              if d['enabled']==target and d['running']==target and not d['offline']:
+                                  if not target or (d['cameras'] and d['cameras'][0]['count'] is not None):break
+                              time.sleep(2)
+                          else:raise RuntimeError('Live policy transition timeout '+str(target))
+                          require(True,'remote enable and fresh frames' if target else 'remote disable with pipeline stopped')
+                      api(dict(action='forget'))
+                      require(not api()['running'],'stop live stream')
                   dummy='rtsp://synthetic:test-only@127.0.0.1:65530/fixture'
                   api(dict(action='connect',sources={'Test':dummy},fps=2,save=True))
                   time.sleep(4)
