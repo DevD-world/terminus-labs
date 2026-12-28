@@ -1,0 +1,17 @@
+name: Edge Windows preflight
+on:
+  push:
+    branches: [edge-windows-qa-v1]
+    paths: [.github/workflows/edge-windows-probe.yml]
+permissions: {}
+jobs:
+  test:
+    runs-on: windows-2022
+    timeout-minutes: 3
+    steps:
+      - name: Check operating system and signing support
+        shell: pwsh
+        run: |
+          [System.Environment]::OSVersion.VersionString
+          Get-Command ssh-keygen.exe
+          ssh.exe -V
