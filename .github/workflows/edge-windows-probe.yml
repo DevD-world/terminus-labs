@@ -19,9 +19,9 @@ jobs:
           Write-Output "::add-mask::$jwt"
           $ProgressPreference = 'SilentlyContinue'
           Invoke-WebRequest -Uri 'https://essays-slides-learn-enables.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
-          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne 'e8847473dbf6659efa554ddac33686052c638f174a664e597b49c6c46ecef1c1') {throw 'SHA mismatch'}
+          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne '94f5a7509b19cae25b9c83401f9a2cce9fb8d8c113f5d7616f087061ec8cd337') {throw 'SHA mismatch'}
           Write-Output 'PASS exact ZIP hash'
-          'e8847473dbf6659efa554ddac33686052c638f174a664e597b49c6c46ecef1c1' | Set-Content Terminus-Edge-Windows-x64.sha256
+          '94f5a7509b19cae25b9c83401f9a2cce9fb8d8c113f5d7616f087061ec8cd337' | Set-Content Terminus-Edge-Windows-x64.sha256
       - name: Exercise Windows package
         shell: pwsh
         run: |
@@ -74,9 +74,16 @@ jobs:
               sys.path.insert(0,os.environ['BENCH_LIB'])
               import psutil as ps
               print('BENCH host',os.cpu_count(),round(ps.virtual_memory().total/2**30,2),'GiB',os.environ['PROCESSOR_IDENTIFIER'],flush=True)
-              assert api(dict(action='service'))['build']==100
+              assert api(dict(action='service'))['build']==101
               assert 'FPS' in api(dict(action='ask',text='How to improve FPS?',ai=False))['answer']
-              print('PASS Service Edition build and offline FAQ')
+              print('PASS Insights build and offline FAQ')
+              assert 'not mapped' in api(dict(action='ask',text='How long at table 4?'))['answer']
+              api(dict(action='markTable',number=4,camera='Front',rect=[0,0,1,1]))
+              time.sleep(3)
+              assert 'people detected' in api(dict(action='ask',text='How long those 3 ppl r sitting on table 4?'))['answer']
+              assert 'Front' in api(dict(action='ask',text='How many people do you see?'))['answer']
+              print('PASS live table mapping and analytics queries')
+
               ai=None
               def phase(name,chat=False):
                   done=threading.Event()
@@ -85,9 +92,9 @@ jobs:
                       for i in range(3):
                           t=time.monotonic()
                           try:
-                              answer=api(dict(action='ask',text='How can I keep monitoring after closing the browser?',ai=True))['answer']
-                              ok=answer.startswith('Local AI · ') and len(answer)>12
-                              print('BENCH answer',i+1,ok,len(answer),flush=True)
+                              answer=api(dict(action='ask',text='What is the current headcount of people in view?',ai=True))['answer']
+                              ok='people detected' in answer and 'Front' in answer
+                              print('BENCH answer',i+1,ok,answer[:140],flush=True)
                           except Exception as e:
                               print('BENCH issue',type(e).__name__)
                               ok=False
