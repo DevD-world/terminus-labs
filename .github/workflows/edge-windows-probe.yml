@@ -19,9 +19,9 @@ jobs:
           Write-Output "::add-mask::$jwt"
           $ProgressPreference = 'SilentlyContinue'
           Invoke-WebRequest -Uri 'https://album-southwest-unnecessary-implications.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
-          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne 'accb8ca42fc8ab6d57567b25f9ac42cdd2b9b3f8d3f4c3a9674ad895095f339f') {throw 'SHA mismatch'}
+          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne 'bf8db1581ec3a0fe7fc94a76a203cec7fbb37023b4d4be903b48a3ec840767ac') {throw 'SHA mismatch'}
           Write-Output 'PASS exact ZIP hash'
-          'accb8ca42fc8ab6d57567b25f9ac42cdd2b9b3f8d3f4c3a9674ad895095f339f' | Set-Content Terminus-Edge-Windows-x64.sha256
+          'bf8db1581ec3a0fe7fc94a76a203cec7fbb37023b4d4be903b48a3ec840767ac' | Set-Content Terminus-Edge-Windows-x64.sha256
       - name: Exercise Windows package
         shell: pwsh
         run: |
@@ -42,10 +42,17 @@ jobs:
               page.click('#theme')
               assert page.locator('html.light').count()
               page.click('#theme')
-              page.click('[data-tab="watch"]')
+              assert page.locator('#floor').count()==0
               page.wait_for_function("document.querySelectorAll('#list article').length===16")
-              page.locator('#list article').first.click()
-              page.wait_for_selector('#mainImage')
+              page.select_option('#group','5')
+              page.wait_for_function("document.querySelectorAll('#list article').length===4")
+              page.locator('#list article').nth(2).click()
+              page.wait_for_selector('#stage')
+              page.click('#gridMode')
+              page.select_option('#group','0')
+              page.wait_for_function("document.querySelectorAll('#list article').length===16")
+              page.locator('#list article.online').first.click()
+              page.wait_for_function("document.querySelector('#mainImage').naturalWidth>0")
               print('PASS Studio themes grid and focus',flush=True)
               page.click('#ask')
               page.fill('#reply','Summarize current activity briefly')
@@ -55,14 +62,14 @@ jobs:
               print('OLLAMA',len(result),'available',bool(result and 'Local AI unavailable' not in result),flush=True)
               page.click('#closeChat')
               page.wait_for_selector('#ask')
-              for tab in ['floor','journal','overview']:
+              for tab in ['journal','overview','watch']:
                   page.click('[data-tab="'+tab+'"]')
               page.click('#gear')
               page.click('#updates')
               page.click('#studioHome')
               page.wait_for_selector('#gear')
               assert not errors,errors[:3]
-              print('PASS chat collapse floor events Windows settings and return',flush=True)
+              print('PASS chat collapse events Windows settings and return',flush=True)
               assert result and 'Local AI unavailable' not in result
               browser.close()
           '@ | Set-Content $env:QA_UI
@@ -72,7 +79,11 @@ jobs:
           $env:OLLAMA_HOST='127.0.0.1:11434'
           Start-Process -FilePath .\ai\ollama.exe -ArgumentList 'serve' -WindowStyle Hidden
           Start-Sleep 4
-          .\ai\ollama.exe pull qwen2.5:0.5b 2> pull.log
+          foreach ($attempt in 1..3) {
+              .\ai\ollama.exe pull qwen2.5:0.5b 2> pull.log
+              if ($LASTEXITCODE -eq 0) {break}
+              Start-Sleep 4
+          }
           Write-Output "Model pull exit $LASTEXITCODE"
           Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion | Format-Table
           @'
@@ -277,12 +288,21 @@ jobs:
                           print('FEED',n,'fps',round(stats.mean(fps),3),'peak_people',max((c for c in counts if c!=None),default=None),'max_age',max((a for a in ages if a!=None),default=None),'previews',sum(images))
                       assert all(j.poll() is None for j in jobs)
                       print('FRESH',distinct,fresh)
-                      if build==107:assert overlays
+                      print('OVERLAY_CHECK',bool(overlays))
                       print('PASS sixteen independent publishers and distinct live previews')
                       if engine=='openvino':
+                          try:print('OPENVINO_DLL',any('openvino' in (lib.path or '').lower() for proc in parent.children(recursive=True) for lib in proc.memory_maps()),flush=True)
+                          except ps.Error:print('DLL list unavailable')
+                          def ollama_usage():
+                              return sample([p for p in ps.process_iter(['name']) if 'ollama' in (p.info['name'] or '').lower()])
+                          t0=time.monotonic()
+                          before=ollama_usage()
+
                           os.environ['QA_SESSION']=str(home/'session.url')
                           result=sp.run([os.environ['QA_PY'],os.environ['QA_UI']],timeout=120)
                           ui=result.returncode
+                          after=ollama_usage()
+                          print('OLLAMA_RSS_MIB',round(after[1]),'CPU_seconds',round(after[0]-before[0],2),'UI_seconds',round(time.monotonic()-t0,2))
                           print('UI result',ui)
                       api(dict(action='connect',sources=dict(list(feeds.items())[:2]),fps=2,profile='full',save=False))
                       wait(live)
@@ -291,7 +311,7 @@ jobs:
                   finally:
                       if p.poll() is None:stop(p)
 
-          assert ui==0 and distinct and fresh
+          assert ui==0 and distinct and fresh and overlays
           '@ | Set-Content verification/windows_probe.py
           @'
           $ErrorActionPreference = 'Stop'
