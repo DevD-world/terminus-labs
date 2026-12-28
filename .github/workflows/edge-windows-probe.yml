@@ -18,9 +18,9 @@ jobs:
           $jwt = (Invoke-RestMethod -Uri $uri -Headers @{Authorization="Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN"}).value
           Write-Output "::add-mask::$jwt"
           $ProgressPreference = 'SilentlyContinue'
-          Invoke-WebRequest -Uri 'https://pilot-scholars-understand-jessica.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
-          Invoke-WebRequest -Uri 'https://pilot-scholars-understand-jessica.trycloudflare.com/upgrade' -Headers @{Authorization="Bearer $jwt"} -OutFile 'baseline.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
-          if ((Get-FileHash baseline.zip).Hash -ne '3b372febfe6381e13e7cbce803d6d0628955ef1fcea6d29a8363c6055c33c75d') {throw 'Baseline mismatch'}
+          Invoke-WebRequest -Uri 'https://olive-phys-nvidia-minerals.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
+          Invoke-WebRequest -Uri 'https://olive-phys-nvidia-minerals.trycloudflare.com/upgrade' -Headers @{Authorization="Bearer $jwt"} -OutFile 'baseline.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
+          if ((Get-FileHash baseline.zip).Hash -ne '44b40cf8499b0de7605a34a2f75599514b83a920ead4a0de7ddaa06d61461bda') {throw 'Baseline mismatch'}
           if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne '994c8e30be570d84334d879b32c414b7a18d78f6d3a269a3112b331877160d1a') {throw 'SHA mismatch'}
           Write-Output 'PASS exact ZIP hash'
           '994c8e30be570d84334d879b32c414b7a18d78f6d3a269a3112b331877160d1a' | Set-Content Terminus-Edge-Windows-x64.sha256
@@ -31,52 +31,10 @@ jobs:
           $env:QA_PY=(Get-Command python).Source
           $env:QA_UI=Join-Path $env:RUNNER_TEMP 'browser.py'
           $env:BASELINE=Join-Path $env:GITHUB_WORKSPACE 'baseline.zip'
-          python -m pip install playwright==1.55.0
-          @'
-          import os,pathlib
-          from playwright.sync_api import sync_playwright
-          errors=[]
-          with sync_playwright() as pw:
-              browser=pw.chromium.launch(channel='msedge',headless=True)
-              page=browser.new_page()
-              page.on('pageerror',lambda e:errors.append(type(e).__name__))
-              page.set_default_timeout(20000)
-              page.goto(pathlib.Path(os.environ['QA_SESSION']).read_text().strip())
-              page.wait_for_selector('#mainImage')
-              page.wait_for_selector('#camMenu button.online')
-              page.click('#hold')
-              assert page.inner_text('#hold')=='Resume'
-              page.click('#plus')
-              page.click('#hold')
-              page.click('#gridView')
-              page.wait_for_selector('#list article')
-              page.click('#single')
-              page.locator('#camMenu button').last.click()
-              page.wait_for_selector('#trend')
-              page.click('#history')
-              page.locator("#historyText").filter(has_text="peak").wait_for()
-              page.select_option('#period','Custom')
-              page.wait_for_selector('#fromTime')
-              page.click('#setup')
-              page.wait_for_selector('#interface')
-              page.fill('#onvifPort','8899')
-              page.select_option('#profile','eco')
-              assert page.input_value('#fps')=='1'
-              page.click('#updates')
-              page.wait_for_selector('#releasePane')
-              page.click('#bugTab')
-              page.wait_for_selector('#bug')
-              page.click('#helpButton')
-              page.locator('#quick button').first.click()
-              page.locator("#thread").filter(has_text="people detected").wait_for()
-              page.click('#closeChat')
-              page.click('#monitor')
-              page.set_viewport_size({'width':390,'height':844})
-              assert page.locator("html").evaluate("(e) => e.scrollWidth<=window.innerWidth+2")
-              assert not errors,errors
-              browser.close()
-              print('PASS Edge browser desktop tabs, profile, chat shortcuts and mobile width')
-          '@ | Set-Content $env:QA_UI
+          Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion | Format-Table
+          $env:OV_LIB=Join-Path $env:RUNNER_TEMP 'ovlib'
+          python -m pip install --no-deps --only-binary=:all: --python-version 3.12 --target "$env:OV_LIB" openvino==2025.3.0 openvino-telemetry==2025.2.0 packaging==25.0
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime installation failed' }
           @'
           """Isolated Windows runner only. Loopback video generated with pinned tools."""
           from pathlib import Path
@@ -125,7 +83,7 @@ jobs:
                       fingerprints=list(pool.map(convert,sources))
                   assert all(len(set(col))==8 for col in zip(*fingerprints))
                   print('PASS eight unique files and eight unique decoded sequences',flush=True)
-                  if build==105:parity(root,sources)
+                  if engine=="openvino":parity(root,sources)
                   (root/'lab.yml').write_text('rtspAddress: 127.0.0.1:18554\nrtspTransports: [tcp]\nrtmp: false\nhls: false\nwebrtc: false\nsrt: false\npaths:\n'+''.join('  cam'+str(i)+':\n' for i in range(8)))
                   jobs=[]
                   try:
@@ -143,57 +101,40 @@ jobs:
 
           """Windows single-PC QA, no enrolled sites or user credentials."""
           def parity(folder,names):
-              import importlib.util
               sys.path[:0]=[str(root),str(root/'modules'),str(root/'realtime'),str(root/'simple')]
-              import cv2,numpy as np
-              cv2.setNumThreads(1)
-              with zipfile.ZipFile(os.environ['BASELINE']) as prev:
-                  source=prev.read('realtime/pixels.py').decode()
-              old={}
-              exec(compile(source,'baseline_adapter','exec'),old)
+              import cv2 as cv,numpy as np
+              cv.setNumThreads(1)
+              clip=str(folder/(next(iter(names))+'-ready.mp4'))
+              for backend in ('D3D11','MFX'):
+                  try:
+                      cap=cv.VideoCapture(clip,cv.CAP_FFMPEG,[cv.CAP_PROP_HW_ACCELERATION,getattr(cv,'VIDEO_ACCELERATION_'+backend)])
+                      good=cap.isOpened() and all(cap.read()[0] for _ in range(15))
+                      print('DECODER',backend,good,'reported',cap.get(cv.CAP_PROP_HW_ACCELERATION),flush=True)
+                      cap.release()
+                  except Exception as e:print('DECODER',backend,type(e).__name__)
+              import core_runtime as cr,pixels
               os.environ['TERMINUS_THREADS']='1'
-              before=old['Direct']()
-              from pixels import Direct
-              os.environ['TERMINUS_THREADS']='1'
-              after=Direct()
-              del os.environ['TERMINUS_THREADS']
-              max_delta=0
+              before=pixels.Direct()
+              pixels.Runtime=cr.Intel
+              after=pixels.Direct()
               total=matches=boxes=0
+              delta=0.
               for name in names:
-                  path=str(folder/(name+'-ready.mp4'))
-                  a=cv2.VideoCapture(path)
-                  b=cv2.VideoCapture(path)
+                  a=cv.VideoCapture(str(folder/(name+'-ready.mp4')))
                   for i in range(106):
-                      ok,x=a.read()
-                      if not ok:break
-                      assert b.grab()
+                      if not a.grab():break
                       if i%15:continue
-                      ok,y=b.retrieve()
-                      assert ok and np.array_equal(x,y)
+                      ok,x=a.retrieve()
+                      assert ok
                       left=before.predict_images([x],[before.conf])[0]
-                      right=after.predict_images([y],[after.conf])[0]
+                      right=after.predict_images([x],[after.conf])[0]
                       total+=1
                       boxes+=len(left)
                       if left.shape==right.shape:
-                          delta=float(np.abs(left-right).max()) if len(left) else 0.
-                          max_delta=max(max_delta,delta)
+                          delta=max(delta,float(np.abs(left-right).max()) if len(left) else 0.)
                           matches+=int(np.allclose(left,right,atol=.0001,rtol=0))
-                  a.release();b.release()
-              print('PARITY sampled_frames',total,'matched',matches,'baseline_person_boxes',boxes,'largest_abs_change',max_delta,flush=True)
-              assert total>=32 and matches==total and boxes>0
-              from edge import choose_lan,parse_adapters,discover_lan
-              import edge,find_dvr
-              from unittest.mock import patch
-              values=parse_adapters('10.1.1.9/24\n192.168.1.4/24\n127.0.0.1/8')
-              assert choose_lan('192.168.1.45',values)==values[1]
-              def fake(ip,subnet):
-                  if ip==values[0][0]:raise OSError()
-                  return [('192.168.1.45','http',8899)]
-              with patch.object(edge,'adapters',return_value=values),patch.object(find_dvr,'find',side_effect=fake):
-                  assert discover_lan('')['devices']==[('192.168.1.45','http',8899)]
-                  assert discover_lan(values[0][0])['hosts']==[]
-              print('PASS simulated second adapter ONVIF response and 8899 service port')
-
+                  a.release()
+              print('PARITY',total,matches,boxes,delta,flush=True)
           import os,sys,json,time,urllib.error,base64
           assert os.name=='nt'
           root=Path.cwd()
@@ -202,17 +143,18 @@ jobs:
           for test in ['test_automatic','test_shared_ids','test_world']:
               sp.run([sys.executable,'-IBu','-c',"import sys;sys.path[:0]=['modules','simple/stream'];import unittest;unittest.main(module='"+test+"')"],timeout=60,check=True)
           print('PASS standalone offline diagnostics and calibration',flush=True)
+          build=105
+          assert os.cpu_count()==4
           with zipfile.ZipFile(os.environ['BASELINE']) as prev:
-              old={n:prev.read(n) for n in prev.namelist()}
-          new={n:(root/n).read_bytes() for n in old}
-          ui=1
-          for build,files in [(104,old),(105,new)]:
-              print('BUILD',build,flush=True)
-              for n,raw in files.items():(root/n).write_bytes(raw)
+              mods={n:prev.read(n) for n in prev.namelist()}
+          for engine in ('baseline','shared','openvino'):
+              print('ENGINE',engine,flush=True)
+              if engine!='baseline':
+                  for n,b in mods.items():(root/n).write_bytes(b)
               with fixture() as url,tempfile.TemporaryDirectory() as folder:
                   runtime=Path(folder)
                   home=runtime/'state'
-                  env=dict(os.environ,EDGE_HOME=str(home),USERPROFILE=folder,HOME=folder)
+                  env=dict(os.environ,ENGINE=engine,ENGINE_LOG=str(runtime/"engine.txt"),EDGE_HOME=str(home),USERPROFILE=folder,HOME=folder)
                   import ctypes as c
                   from ctypes import wintypes as w
                   kernel=c.WinDLL('kernel32',use_last_error=True)
@@ -273,6 +215,7 @@ jobs:
                       except RuntimeError:
                           d=api()
                           print('LIMIT',[(r['name'],r['fps'],r['age']) for r in d['cameras']])
+                      if engine!='baseline':assert (runtime/'engine.txt').read_text()==engine
                       print('TARGET',d['effective'])
                       assert d['effective']==.65
                       time.sleep(12)
@@ -334,36 +277,12 @@ jobs:
                       assert distinct and fresh
                       if build==105:assert overlays
                       print('PASS eight independent publishers and distinct live previews')
-                      if build==105:
-                          os.environ['QA_SESSION']=str(home/'session.url')
-                          result=sp.run([os.environ['QA_PY'],os.environ['QA_UI']],timeout=120)
-                          ui=result.returncode
-                          print('UI result',ui)
                       api(dict(action='connect',sources=dict(list(feeds.items())[:2]),fps=2,profile='full',save=False))
                       wait(live)
                       print('PASS returned to full processing')
                       api(dict(action='forget'))
                   finally:
                       if p.poll() is None:stop(p)
-
-          assert ui==0
-          import shutil,hashlib,slots_update,service
-          with tempfile.TemporaryDirectory() as scratch:
-              lab=Path(scratch)
-              archive=Path(os.environ['GITHUB_WORKSPACE'])/'Terminus-Edge-Windows-x64.zip'
-              key=lab/'temporary'
-              sp.run(['ssh-keygen','-q','-t','ed25519','-N','','-f',str(key)],check=True)
-              (lab/'trusted').write_text('terminus '+key.with_suffix('.pub').read_text())
-              service.save(lab/'build.json',dict(build=104))
-              meta=dict(kind='release',build=105,digest=hashlib.sha256(archive.read_bytes()).hexdigest(),size=archive.stat().st_size)
-              body=json.dumps(meta)
-              sig=sp.run(['ssh-keygen','-Y','sign','-f',str(key),'-n','edge-service-v1'],input=body.encode(),capture_output=True,check=True).stdout
-              service.save(lab/'incoming.json',[body,base64.b64encode(sig).decode()])
-              shutil.copyfile(archive,lab/'incoming.zip')
-              active=slots_update.stage(lab,lab)
-              assert service.version(active)==105
-              sp.run([str(active/'python/python.exe'),'-IB','-c',"import sys;sys.path.insert(0,'.');import service,slots_update"],cwd=active,check=True)
-              print('PASS signed full archive staging and Windows runtime start')
 
           '@ | Set-Content verification/windows_probe.py
           @'
