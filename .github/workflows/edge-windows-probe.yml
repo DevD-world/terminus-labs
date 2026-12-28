@@ -18,14 +18,65 @@ jobs:
           $jwt = (Invoke-RestMethod -Uri $uri -Headers @{Authorization="Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN"}).value
           Write-Output "::add-mask::$jwt"
           $ProgressPreference = 'SilentlyContinue'
-          Invoke-WebRequest -Uri 'https://webcams-deployment-britain-lean.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
-          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne '59b49c87e0646144fcbb52b1636abb3e461bc03aeac44f05ae0f6ca673d1be06') {throw 'SHA mismatch'}
+          Invoke-WebRequest -Uri 'https://watched-shopzilla-ministers-pee.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
+          Invoke-WebRequest -Uri 'https://watched-shopzilla-ministers-pee.trycloudflare.com/upgrade' -Headers @{Authorization="Bearer $jwt"} -OutFile 'baseline.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
+          if ((Get-FileHash baseline.zip).Hash -ne '11cbb497de001ffb7769df6445a16d6d82831cc7f7e8f80c40707bf351fd20d3') {throw 'Baseline mismatch'}
+          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne 'e01e8514a347669f5f46f213d991e4b71098f5cbd42732cfbc13df7fbc4aff2c') {throw 'SHA mismatch'}
           Write-Output 'PASS exact ZIP hash'
-          '59b49c87e0646144fcbb52b1636abb3e461bc03aeac44f05ae0f6ca673d1be06' | Set-Content Terminus-Edge-Windows-x64.sha256
+          'e01e8514a347669f5f46f213d991e4b71098f5cbd42732cfbc13df7fbc4aff2c' | Set-Content Terminus-Edge-Windows-x64.sha256
       - name: Exercise Windows package
         shell: pwsh
         run: |
           New-Item -Type Directory -Path verification | Out-Null
+          $env:QA_PY=(Get-Command python).Source
+          $env:QA_UI=Join-Path $env:RUNNER_TEMP 'browser.py'
+          $env:BASELINE=Join-Path $env:GITHUB_WORKSPACE 'baseline.zip'
+          python -m pip install playwright==1.55.0
+          @'
+          import os,pathlib
+          from playwright.sync_api import sync_playwright
+          errors=[]
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch(channel='msedge',headless=True)
+              page=browser.new_page()
+              page.on('pageerror',lambda e:errors.append(type(e).__name__))
+              page.set_default_timeout(20000)
+              page.goto(pathlib.Path(os.environ['QA_SESSION']).read_text().strip())
+              page.wait_for_selector('#mainImage')
+              page.wait_for_selector('#camMenu button.online')
+              page.click('#hold')
+              assert page.inner_text('#hold')=='Resume'
+              page.click('#plus')
+              page.click('#hold')
+              page.click('#gridView')
+              page.wait_for_selector('#list article')
+              page.click('#single')
+              page.locator('#camMenu button').last.click()
+              page.wait_for_selector('#trend')
+              page.click('#history')
+              page.locator("#historyText").filter(has_text="peak").wait_for()
+              page.select_option('#period','Custom')
+              page.wait_for_selector('#fromTime')
+              page.click('#setup')
+              page.wait_for_selector('#interface')
+              page.fill('#onvifPort','8899')
+              page.select_option('#profile','eco')
+              assert page.input_value('#fps')=='1'
+              page.click('#updates')
+              page.wait_for_selector('#releasePane')
+              page.click('#bugTab')
+              page.wait_for_selector('#bug')
+              page.click('#helpButton')
+              page.locator('#quick button').first.click()
+              page.locator("#thread").filter(has_text="people detected").wait_for()
+              page.click('#closeChat')
+              page.click('#monitor')
+              page.set_viewport_size({'width':390,'height':844})
+              assert page.locator("html").evaluate("(e) => e.scrollWidth<=window.innerWidth+2")
+              assert not errors,errors
+              browser.close()
+              print('PASS Edge browser desktop tabs, profile, chat shortcuts and mobile width')
+          '@ | Set-Content $env:QA_UI
           @'
           """Isolated Windows runner only. Loopback video generated with pinned tools."""
           from pathlib import Path
@@ -74,6 +125,7 @@ jobs:
                       fingerprints=list(pool.map(convert,sources))
                   assert all(len(set(col))==8 for col in zip(*fingerprints))
                   print('PASS eight unique files and eight unique decoded sequences',flush=True)
+                  if build==104:parity(root,sources)
                   (root/'lab.yml').write_text('rtspAddress: 127.0.0.1:18554\nrtspTransports: [tcp]\nrtmp: false\nhls: false\nwebrtc: false\nsrt: false\npaths:\n'+''.join('  cam'+str(i)+':\n' for i in range(8)))
                   jobs=[]
                   try:
@@ -90,6 +142,58 @@ jobs:
                           p.wait(timeout=10)
 
           """Windows single-PC QA, no enrolled sites or user credentials."""
+          def parity(folder,names):
+              import importlib.util
+              sys.path[:0]=[str(root),str(root/'modules'),str(root/'realtime'),str(root/'simple')]
+              import cv2,numpy as np
+              cv2.setNumThreads(1)
+              with zipfile.ZipFile(os.environ['BASELINE']) as prev:
+                  source=prev.read('realtime/pixels.py').decode()
+              old={}
+              exec(compile(source,'baseline_adapter','exec'),old)
+              os.environ['TERMINUS_THREADS']='2'
+              before=old['Direct']()
+              from pixels import Direct
+              os.environ['TERMINUS_THREADS']='1'
+              after=Direct()
+              del os.environ['TERMINUS_THREADS']
+              max_delta=0
+              total=matches=boxes=0
+              for name in names:
+                  path=str(folder/(name+'-ready.mp4'))
+                  a=cv2.VideoCapture(path)
+                  b=cv2.VideoCapture(path)
+                  for i in range(106):
+                      ok,x=a.read()
+                      if not ok:break
+                      assert b.grab()
+                      if i%15:continue
+                      ok,y=b.retrieve()
+                      assert ok and np.array_equal(x,y)
+                      left=before.predict_images([x],[before.conf])[0]
+                      right=after.predict_images([y],[after.conf])[0]
+                      total+=1
+                      boxes+=len(left)
+                      if left.shape==right.shape:
+                          delta=float(np.abs(left-right).max()) if len(left) else 0.
+                          max_delta=max(max_delta,delta)
+                          matches+=int(np.allclose(left,right,atol=.0001,rtol=0))
+                  a.release();b.release()
+              print('PARITY sampled_frames',total,'matched',matches,'baseline_person_boxes',boxes,'largest_abs_change',max_delta,flush=True)
+              assert total>=32 and matches==total and boxes>0
+              from edge import choose_lan,parse_adapters,discover_lan
+              import edge,find_dvr
+              from unittest.mock import patch
+              values=parse_adapters('10.1.1.9/24\n192.168.1.4/24\n127.0.0.1/8')
+              assert choose_lan('192.168.1.45',values)==values[1]
+              def fake(ip,subnet):
+                  if ip==values[0][0]:raise OSError()
+                  return [('192.168.1.45','http',8899)]
+              with patch.object(edge,'adapters',return_value=values),patch.object(find_dvr,'find',side_effect=fake):
+                  assert discover_lan('')['devices']==[('192.168.1.45','http',8899)]
+                  assert discover_lan(values[0][0])['hosts']==[]
+              print('PASS simulated second adapter ONVIF response and 8899 service port')
+
           import os,sys,json,time,urllib.error,base64
           assert os.name=='nt'
           root=Path.cwd()
@@ -98,132 +202,151 @@ jobs:
           for test in ['test_automatic','test_shared_ids','test_world']:
               sp.run([sys.executable,'-IBu','-c',"import sys;sys.path[:0]=['modules','simple/stream'];import unittest;unittest.main(module='"+test+"')"],timeout=60,check=True)
           print('PASS standalone offline diagnostics and calibration',flush=True)
-          with fixture() as url,tempfile.TemporaryDirectory() as folder:
-              runtime=Path(folder)
-              home=runtime/'state'
-              env=dict(os.environ,EDGE_HOME=str(home),USERPROFILE=folder,HOME=folder)
-              import ctypes as c
-              from ctypes import wintypes as w
-              kernel=c.WinDLL('kernel32',use_last_error=True)
-              kernel.CreateJobObjectW.restype=w.HANDLE
-              group=w.HANDLE(kernel.CreateJobObjectW(None,None))
-              if not group.value:raise c.WinError(c.get_last_error())
-              class Accounting(c.Structure):
-                  _fields_=[(n,c.c_int64) for n in ('user','kernel','periodUser','periodKernel')]+[(n,w.DWORD) for n in ('faults','processes','active','terminated')]
-              def total():
-                  data=Accounting()
-                  if not kernel.QueryInformationJobObject(group,1,c.byref(data),c.sizeof(data),None):raise c.WinError(c.get_last_error())
-                  return (data.user+data.kernel)/10000000,data.processes,data.active
-              def launch():
-                  proc=sp.Popen([sys.executable,'-IBu','-c',"import sys,runpy;sys.stdin.readline();runpy.run_path('runner.py',run_name='__main__')",'--quiet'],env=env,stdin=sp.PIPE)
-                  if not kernel.AssignProcessToJobObject(group,w.HANDLE(proc._handle)):
-                      proc.kill()
-                      raise c.WinError(c.get_last_error())
-                  proc.stdin.write(b'go\n');proc.stdin.close()
-                  return proc
-              def api(payload=None):
-                  addr,key=(home/'session.url').read_text().strip().split('/#')
-                  assert addr=='http://127.0.0.1:18784'
-                  request=urllib.request.Request(addr+('/action' if payload else '/status'),json.dumps(payload).encode() if payload else None,headers={'Origin':addr,'X-Edge':key})
-                  with urllib.request.urlopen(request,timeout=40) as r:return json.load(r)
-              def wait(check,limit=100):
-                  end=time.time()+limit
-                  while time.time()<end:
-                      try:
-                          data=api()
-                          if check(data):return data
-                      except (OSError,ValueError):pass
-                      time.sleep(1)
-                  raise RuntimeError('Standalone service timed out')
-              def live(d):
-                  return d['automatic'] and len(d['cameras'])==2 and all(row.get('jpeg') and row['fps']>0 for row in d['cameras']) and d['report']
-              def stop(p):
-                  sp.run(['taskkill','/PID',str(p.pid),'/T','/F'],capture_output=True)
-                  p.wait(timeout=15)
-                  time.sleep(3)
-              p=launch()
-              try:
-                  wait(lambda d:d['enabled'] and not d['cluster'])
-                  assert b'Camera monitor' in urllib.request.urlopen('http://127.0.0.1:18784/').read()
-                  try:urllib.request.urlopen('http://127.0.0.1:18784/status')
-                  except urllib.error.HTTPError as e:assert e.code==403
-                  else:raise AssertionError('Missing dashboard access check')
-                  print('PASS private localhost dashboard, no coordinator',flush=True)
-                  import statistics as stats
-                  sys.path.insert(0,os.environ['BENCH_LIB'])
-                  import psutil as ps
-                  feeds,jobs=url
-                  print('HOST',os.cpu_count(),round(ps.virtual_memory().total/2**30,2),os.environ['PROCESSOR_IDENTIFIER'])
-                  assert api(dict(action='service'))['build']==103
-                  api(dict(action='connect',sources=feeds,fps=1,profile='eco',save=False))
-                  def ready(d):
-                      return len(d['cameras'])==8 and all(r.get('jpeg') and r['fps'] and r['count'] is not None for r in d['cameras'])
-                  try:d=wait(ready,150)
-                  except RuntimeError:
-                      d=api()
-                      print('LIMIT',[(r['name'],r['fps'],r['age']) for r in d['cameras']])
-                  print('TARGET',d['effective'])
-                  time.sleep(12)
-                  parent=ps.Process(p.pid)
-                  playback=[ps.Process(j.pid) for j in jobs]
-                  def sample(group):
-                      cpu=rss=private=0
-                      for proc in group:
+          with zipfile.ZipFile(os.environ['BASELINE']) as prev:
+              old={n:prev.read(n) for n in prev.namelist()}
+          new={n:(root/n).read_bytes() for n in old}
+          ui=1
+          for build,files in [(103,old),(104,new)]:
+              print('BUILD',build,flush=True)
+              for n,raw in files.items():(root/n).write_bytes(raw)
+              with fixture() as url,tempfile.TemporaryDirectory() as folder:
+                  runtime=Path(folder)
+                  home=runtime/'state'
+                  env=dict(os.environ,EDGE_HOME=str(home),USERPROFILE=folder,HOME=folder)
+                  import ctypes as c
+                  from ctypes import wintypes as w
+                  kernel=c.WinDLL('kernel32',use_last_error=True)
+                  kernel.CreateJobObjectW.restype=w.HANDLE
+                  group=w.HANDLE(kernel.CreateJobObjectW(None,None))
+                  if not group.value:raise c.WinError(c.get_last_error())
+                  class Accounting(c.Structure):
+                      _fields_=[(n,c.c_int64) for n in ('user','kernel','periodUser','periodKernel')]+[(n,w.DWORD) for n in ('faults','processes','active','terminated')]
+                  def total():
+                      data=Accounting()
+                      if not kernel.QueryInformationJobObject(group,1,c.byref(data),c.sizeof(data),None):raise c.WinError(c.get_last_error())
+                      return (data.user+data.kernel)/10000000,data.processes,data.active
+                  def launch():
+                      proc=sp.Popen([sys.executable,'-IBu','-c',"import sys,runpy;sys.stdin.readline();runpy.run_path('runner.py',run_name='__main__')",'--quiet'],env=env,stdin=sp.PIPE)
+                      if not kernel.AssignProcessToJobObject(group,w.HANDLE(proc._handle)):
+                          proc.kill()
+                          raise c.WinError(c.get_last_error())
+                      proc.stdin.write(b'go\n');proc.stdin.close()
+                      return proc
+                  def api(payload=None):
+                      addr,key=(home/'session.url').read_text().strip().split('/#')
+                      assert addr=='http://127.0.0.1:18784'
+                      request=urllib.request.Request(addr+('/action' if payload else '/status'),json.dumps(payload).encode() if payload else None,headers={'Origin':addr,'X-Edge':key})
+                      with urllib.request.urlopen(request,timeout=40) as r:return json.load(r)
+                  def wait(check,limit=100):
+                      end=time.time()+limit
+                      while time.time()<end:
                           try:
-                              t=proc.cpu_times()
-                              mi=proc.memory_info()
-                              cpu+=t.user+t.system
-                              rss+=mi.rss
-                              private+=mi.private
-                          except ps.NoSuchProcess:pass
-                      return cpu,rss/1048576,private/1048576
-                  def snapshot():
-                      group=[parent]+parent.children(recursive=True)
-                      return sample(group),sample(playback),{x.pid for x in group}
-                  data={name:[] for name in feeds}
-                  first,other,pids=snapshot()
-                  ps.cpu_percent()
-                  initial=total()
-                  start=time.monotonic()
-                  samples=[]
-                  drops=0
-                  fresh=distinct=0
-                  while time.monotonic()-start<120:
-                      time.sleep(.5)
-                      app,replay,current=snapshot()
-                      samples.append((app[1],app[2],replay[1],ps.cpu_percent(),ps.virtual_memory().available/1048576))
-                      if current!=pids:drops+=1
-                      if len(samples)%2:continue
-                      try:rows={r['name']:r for r in api()['cameras']}
-                      except Exception:rows={}
-                      hashes=set()
-                      for n in feeds:
-                          row=rows.get(n,{})
-                          j=row.get('jpeg')
-                          if j:hashes.add(hashlib.sha256(j.encode()).digest())
-                          data[n].append((row.get('fps',0),row.get('count'),row.get('age'),bool(j)))
-                      fresh+=int(len(rows)==8 and all(r.get('jpeg') and r['fps']>0 and r['count'] is not None for r in rows.values()))
-                      distinct+=int(len(hashes)==8)
-                  final,external,_=snapshot()
-                  elapsed=time.monotonic()-start
-                  finish=total()
-                  def share(diff):return round(100*diff/elapsed/os.cpu_count(),2)
-                  rss,private,replay_mem,host,avail=zip(*samples)
-                  print('ACCOUNT',initial,finish,'job_cpu_pct',share(finish[0]-initial[0]),flush=True)
-                  assert initial[2]>=9 and finish[2]>=9
-                  print('BENCH',json.dumps(dict(duration=round(elapsed,2),checks=len(next(iter(data.values()))),fresh=fresh,distinct=distinct,process_changes=drops,app_cpu=share(final[0]-first[0]),rss_mean=round(stats.mean(rss)),rss_peak=round(max(rss)),private_mean=round(stats.mean(private)),private_peak=round(max(private)),playback_cpu=share(external[0]-other[0]),playback_ram=round(stats.mean(replay_mem)),system_cpu=round(stats.mean(host),1),min_available=round(min(avail)))),flush=True)
-                  for n,values in data.items():
-                      fps,counts,ages,images=zip(*values)
-                      print('FEED',n,'fps',round(stats.mean(fps),3),'peak_people',max((c for c in counts if c!=None),default=None),'max_age',max((a for a in ages if a!=None),default=None),'previews',sum(images))
-                  assert all(j.poll() is None for j in jobs)
-                  assert distinct and fresh
-                  print('PASS eight independent publishers and distinct live previews')
-                  api(dict(action='connect',sources=dict(list(feeds.items())[:2]),fps=2,profile='full',save=False))
-                  wait(live)
-                  print('PASS returned to full processing')
-                  api(dict(action='forget'))
-              finally:
-                  if p.poll() is None:stop(p)
+                              data=api()
+                              if check(data):return data
+                          except (OSError,ValueError):pass
+                          time.sleep(1)
+                      raise RuntimeError('Standalone service timed out')
+                  def live(d):
+                      return d['automatic'] and len(d['cameras'])==2 and all(row.get('jpeg') and row['fps']>0 for row in d['cameras']) and d['report']
+                  def stop(p):
+                      sp.run(['taskkill','/PID',str(p.pid),'/T','/F'],capture_output=True)
+                      p.wait(timeout=15)
+                      time.sleep(3)
+                  p=launch()
+                  try:
+                      wait(lambda d:d['enabled'] and not d['cluster'])
+                      assert b'Camera monitor' in urllib.request.urlopen('http://127.0.0.1:18784/').read()
+                      try:urllib.request.urlopen('http://127.0.0.1:18784/status')
+                      except urllib.error.HTTPError as e:assert e.code==403
+                      else:raise AssertionError('Missing dashboard access check')
+                      print('PASS private localhost dashboard, no coordinator',flush=True)
+                      import statistics as stats
+                      sys.path.insert(0,os.environ['BENCH_LIB'])
+                      import psutil as ps
+                      feeds,jobs=url
+                      print('HOST',os.cpu_count(),round(ps.virtual_memory().total/2**30,2),os.environ['PROCESSOR_IDENTIFIER'])
+                      assert api(dict(action='service'))['build']==build
+                      api(dict(action='connect',sources=feeds,fps=1,profile='eco',save=False))
+                      def ready(d):
+                          return len(d['cameras'])==8 and all(r.get('jpeg') and r['fps'] and r['count'] is not None for r in d['cameras'])
+                      try:d=wait(ready,150)
+                      except RuntimeError:
+                          d=api()
+                          print('LIMIT',[(r['name'],r['fps'],r['age']) for r in d['cameras']])
+                      print('TARGET',d['effective'])
+                      assert d['effective']==.65
+                      time.sleep(12)
+                      parent=ps.Process(p.pid)
+                      playback=[ps.Process(j.pid) for j in jobs]
+                      def sample(group):
+                          cpu=rss=private=0
+                          for proc in group:
+                              try:
+                                  t=proc.cpu_times()
+                                  mi=proc.memory_info()
+                                  cpu+=t.user+t.system
+                                  rss+=mi.rss
+                                  private+=mi.private
+                              except ps.NoSuchProcess:pass
+                          return cpu,rss/1048576,private/1048576
+                      def snapshot():
+                          group=[parent]+parent.children(recursive=True)
+                          return sample(group),sample(playback),{x.pid for x in group}
+                      data={name:[] for name in feeds}
+                      first,other,pids=snapshot()
+                      ps.cpu_percent()
+                      initial=total()
+                      start=time.monotonic()
+                      samples=[]
+                      overlays=drops=0
+                      fresh=distinct=0
+                      while time.monotonic()-start<90:
+                          time.sleep(.5)
+                          app,replay,current=snapshot()
+                          samples.append((app[1],app[2],replay[1],ps.cpu_percent(),ps.virtual_memory().available/1048576))
+                          if current!=pids:drops+=1
+                          if len(samples)%2:continue
+                          try:rows={r['name']:r for r in api()['cameras']}
+                          except Exception:rows={}
+                          hashes=set()
+                          for n in feeds:
+                              row=rows.get(n,{})
+                              j=row.get('jpeg')
+                              if j:hashes.add(hashlib.sha256(j.encode()).digest())
+                              data[n].append((row.get('fps',0),row.get('count'),row.get('age'),bool(j)))
+                          if build==104 and rows:
+                              overlays+=sum(bool(row.get('overlay')) for row in rows.values())
+                          fresh+=int(len(rows)==8 and all(r.get('jpeg') and r['fps']>0 and r['count'] is not None for r in rows.values()))
+                          distinct+=int(len(hashes)==8)
+                      final,external,_=snapshot()
+                      elapsed=time.monotonic()-start
+                      finish=total()
+                      def share(diff):return round(100*diff/elapsed/os.cpu_count(),2)
+                      rss,private,replay_mem,host,avail=zip(*samples)
+                      print('ACCOUNT',initial,finish,'job_cpu_pct',share(finish[0]-initial[0]),flush=True)
+                      assert initial[2]>=9 and finish[2]>=9
+                      print('OVERLAYS',overlays)
+                      print('BENCH',json.dumps(dict(duration=round(elapsed,2),checks=len(next(iter(data.values()))),fresh=fresh,distinct=distinct,process_changes=drops,app_cpu=share(final[0]-first[0]),rss_mean=round(stats.mean(rss)),rss_peak=round(max(rss)),private_mean=round(stats.mean(private)),private_peak=round(max(private)),playback_cpu=share(external[0]-other[0]),playback_ram=round(stats.mean(replay_mem)),system_cpu=round(stats.mean(host),1),min_available=round(min(avail)))),flush=True)
+                      for n,values in data.items():
+                          fps,counts,ages,images=zip(*values)
+                          print('FEED',n,'fps',round(stats.mean(fps),3),'peak_people',max((c for c in counts if c!=None),default=None),'max_age',max((a for a in ages if a!=None),default=None),'previews',sum(images))
+                      assert all(j.poll() is None for j in jobs)
+                      assert distinct and fresh
+                      if build==104:assert overlays
+                      print('PASS eight independent publishers and distinct live previews')
+                      if build==104:
+                          os.environ['QA_SESSION']=str(home/'session.url')
+                          result=sp.run([os.environ['QA_PY'],os.environ['QA_UI']],timeout=120)
+                          ui=result.returncode
+                          print('UI result',ui)
+                      api(dict(action='connect',sources=dict(list(feeds.items())[:2]),fps=2,profile='full',save=False))
+                      wait(live)
+                      print('PASS returned to full processing')
+                      api(dict(action='forget'))
+                  finally:
+                      if p.poll() is None:stop(p)
+
+          assert ui==0
           '@ | Set-Content verification/windows_probe.py
           @'
           $ErrorActionPreference = 'Stop'
