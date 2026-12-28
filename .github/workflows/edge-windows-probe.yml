@@ -153,6 +153,7 @@ jobs:
                   print('PASS three local AI responses during monitoring')
               finally:
                   sp.run(['taskkill','/PID',str(ai.pid),'/T','/F'],capture_output=True)
+              ai=None
               assert 'peak' in api(dict(action='ask',text='Camera history last 15 minutes'))['answer']
               assert 'Table 4' in api(dict(action='ask',text='Table 4 occupancy last hour'))['answer']
               assert '24 hours' in api(dict(action='ask',text='Camera history last 72 hours'))['answer']
