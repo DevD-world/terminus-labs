@@ -8,7 +8,7 @@ permissions:
 jobs:
   verify:
     runs-on: windows-2022
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - name: Retrieve private package using runner identity
         shell: pwsh
@@ -18,10 +18,11 @@ jobs:
           $jwt = (Invoke-RestMethod -Uri $uri -Headers @{Authorization="Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN"}).value
           Write-Output "::add-mask::$jwt"
           $ProgressPreference = 'SilentlyContinue'
-          Invoke-WebRequest -Uri 'https://essays-slides-learn-enables.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
-          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne '72739d4e4f8081a40ff50be0a73eb371efbfec708870e8c66a23977f115498d7') {throw 'SHA mismatch'}
+          Invoke-WebRequest -Uri 'https://bench-uploaded-for-likely.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
+          Invoke-WebRequest -Uri 'https://bench-uploaded-for-likely.trycloudflare.com/upgrade' -Headers @{Authorization="Bearer $jwt"} -OutFile 'upgrade.json' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
+          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne '17aaf37e591cd09501e7d0d04ba9441c05f44297b38958f350979be08bcd6908') {throw 'SHA mismatch'}
           Write-Output 'PASS exact ZIP hash'
-          '72739d4e4f8081a40ff50be0a73eb371efbfec708870e8c66a23977f115498d7' | Set-Content Terminus-Edge-Windows-x64.sha256
+          '17aaf37e591cd09501e7d0d04ba9441c05f44297b38958f350979be08bcd6908' | Set-Content Terminus-Edge-Windows-x64.sha256
       - name: Exercise Windows package
         shell: pwsh
         run: |
@@ -74,7 +75,7 @@ jobs:
               sys.path.insert(0,os.environ['BENCH_LIB'])
               import psutil as ps
               print('BENCH host',os.cpu_count(),round(ps.virtual_memory().total/2**30,2),'GiB',os.environ['PROCESSOR_IDENTIFIER'],flush=True)
-              assert api(dict(action='service'))['build']==101
+              assert api(dict(action='service'))['build']==102
               assert 'FPS' in api(dict(action='ask',text='How to improve FPS?',ai=False))['answer']
               print('PASS Insights build and offline FAQ')
               assert 'not mapped' in api(dict(action='ask',text='How long at table 4?'))['answer']
@@ -152,6 +153,60 @@ jobs:
                   print('PASS three local AI responses during monitoring')
               finally:
                   sp.run(['taskkill','/PID',str(ai.pid),'/T','/F'],capture_output=True)
+              assert 'peak' in api(dict(action='ask',text='Camera history last 15 minutes'))['answer']
+              assert 'Table 4' in api(dict(action='ask',text='Table 4 occupancy last hour'))['answer']
+              assert '24 hours' in api(dict(action='ask',text='Camera history last 72 hours'))['answer']
+              print('PASS recorded history, table occupancy, retention limit')
+              for n,fps in [(2,2),(2,1),(4,1),(6,1),(8,1)]:
+                  targets={'Feed'+str(i+1):url for i in range(n)}
+                  api(dict(action='connect',sources=targets,fps=fps,profile='eco',save=True))
+                  def ready(d):
+                      return len(d['cameras'])==n and d['profile']=='eco' and all(r['count'] is not None and r['fps']>0 and r.get('jpeg') for r in d['cameras'])
+                  try:wait(ready,85)
+                  except RuntimeError:
+                      print('LIMIT',n,'could not sustain fresh previews',flush=True)
+                      if n<=4:raise
+                      break
+                  time.sleep(8)
+                  phase('eco-'+str(n)+'x'+str(fps))
+                  print('PASS live independent feeds',n,fps,flush=True)
+              api(dict(action='connect',sources=feeds,fps=2,profile='full',save=True))
+              wait(live)
+              print('PASS restored full mode')
+          def upgrade():
+              from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+              fixture_data=json.loads(Path(os.environ['QA_PATCH']).read_bytes())
+              expected={k:(root/k).read_bytes() for k in fixture_data['old']}
+              for k,v in fixture_data['old'].items():(root/k).write_bytes(v.encode())
+              decision=['disable']
+              class Relay(BaseHTTPRequestHandler):
+                  def log_message(self,*args):pass
+                  def do_GET(self):
+                      if self.path not in ('/patch','/policy') or self.headers.get('Authorization')!='Bearer qa-local':return self.send_error(403)
+                      data=fixture_data['patch' if self.path=='/patch' else decision[0]]
+                      self.send_response(200)
+                      self.end_headers()
+                      self.wfile.write(json.dumps(data).encode())
+              server=ThreadingHTTPServer(('127.0.0.1',0),Relay)
+              threading.Thread(target=server.serve_forever,daemon=True).start()
+              (root/'pair.json').write_text(json.dumps(dict(id='isolated-windows-qa',url='http://127.0.0.1:'+str(server.server_port),token='qa-local')))
+              p=launch()
+              try:
+                  wait(lambda d:d['windows'])
+                  stage=api(dict(action='refresh'))
+                  print('QA pairing',stage['status'],stage['build'])
+                  assert stage['build']==101 and stage['status']=='Connected' and not api()['enabled']
+                  decision[0]='enable'
+                  assert api(dict(action='refresh'))['offer']['build']==102 and api()['enabled']
+                  print('PASS Windows signed disable, enable and offer')
+                  api(dict(action='install',build=102))
+                  wait(lambda d:api(dict(action='service'))['build']==102,60)
+                  assert all((root/k).read_bytes()==v for k,v in expected.items())
+                  print('PASS Windows 101 to 102 signed installation, launcher restart and exact code match')
+              finally:
+                  stop(p)
+                  server.shutdown()
+                  server.server_close()
           assert os.name=='nt'
           root=Path.cwd()
           assert not any((root/name).exists() for name in ['network.py','Profile','switch.json','site.json','control.py'])
@@ -204,6 +259,9 @@ jobs:
                   print('PASS two simultaneous H264 inputs, live previews, automatic fallback, local metrics and encrypted settings',flush=True)
                   print('Observed FPS',[row['fps'] for row in d['cameras']],flush=True)
                   measure(p,api)
+                  os.environ['QA_SESSION']=str(home/'session.url')
+                  ui=sp.run([os.environ['QA_PY'],os.environ['QA_UI']])
+                  print('QA browser result',ui.returncode)
                   stop(p)
                   p=launch()
                   wait(live)
@@ -213,7 +271,46 @@ jobs:
                   print('PASS stop and forget',flush=True)
               finally:
                   if p.poll() is None:stop(p)
+              upgrade()
+              assert ui.returncode==0
           '@ | Set-Content verification/windows_probe.py
+          $env:QA_PY=(Get-Command python).Source
+          $env:QA_UI=Join-Path $env:RUNNER_TEMP 'browser.py'
+          $env:QA_PATCH=Join-Path $env:GITHUB_WORKSPACE 'upgrade.json'
+          python -m pip install playwright==1.55.0
+          @'
+          import os,pathlib
+          from playwright.sync_api import sync_playwright
+          errors=[]
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch(channel='msedge',headless=True)
+              page=browser.new_page()
+              page.on('pageerror',lambda e:errors.append(type(e).__name__))
+              page.set_default_timeout(20000)
+              page.goto(pathlib.Path(os.environ['QA_SESSION']).read_text().strip())
+              page.wait_for_selector('#list article')
+              page.click('#history')
+              page.wait_for_function("document.querySelector('#historyText').textContent.includes('peak')")
+              page.select_option('#period','Custom')
+              page.wait_for_selector('#fromTime')
+              page.click('#setup')
+              page.select_option('#profile','eco')
+              assert page.input_value('#fps')=='1'
+              page.click('#updates')
+              page.wait_for_selector('#releasePane')
+              page.click('#bugTab')
+              page.wait_for_selector('#bug')
+              page.click('#helpButton')
+              page.locator('#quick button').first.click()
+              page.wait_for_function("document.querySelector('#thread').textContent.includes('people detected')")
+              page.click('#closeChat')
+              page.click('#monitor')
+              page.set_viewport_size({'width':390,'height':844})
+              assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2")
+              assert not errors,errors
+              browser.close()
+              print('PASS Edge browser desktop tabs, profile, chat shortcuts and mobile width')
+          '@ | Set-Content $env:QA_UI
           @'
           $ErrorActionPreference = 'Stop'
           $zip = Join-Path (Split-Path $PSScriptRoot) 'Terminus-Edge-Windows-x64.zip'
