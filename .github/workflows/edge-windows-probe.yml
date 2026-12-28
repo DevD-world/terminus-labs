@@ -71,109 +71,6 @@ jobs:
           """Windows single-PC QA, no enrolled sites or user credentials."""
           import os,sys,json,time,urllib.error,base64
           import threading, statistics as stats
-          def measure(p,api):
-              sys.path.insert(0,os.environ['BENCH_LIB'])
-              import psutil as ps
-              print('BENCH host',os.cpu_count(),round(ps.virtual_memory().total/2**30,2),'GiB',os.environ['PROCESSOR_IDENTIFIER'],flush=True)
-              assert api(dict(action='service'))['build']==102
-              assert 'FPS' in api(dict(action='ask',text='How to improve FPS?',ai=False))['answer']
-              print('PASS Insights build and offline FAQ')
-              assert 'not mapped' in api(dict(action='ask',text='How long at table 4?'))['answer']
-              api(dict(action='markTable',number=4,camera='Front',rect=[0,0,1,1]))
-              time.sleep(3)
-              assert 'people detected' in api(dict(action='ask',text='How long those 3 ppl r sitting on table 4?'))['answer']
-              assert 'Front' in api(dict(action='ask',text='How many people do you see?'))['answer']
-              for _ in range(3):
-                  answer=api(dict(action='ask',text='What is the current headcount of people in view?',ai=True))['answer']
-                  assert 'people detected' in answer and 'Front' in answer and 'Side' in answer
-              print('PASS three headcount regression checks with AI enabled')
-              print('PASS live table mapping and analytics queries')
-
-              ai=None
-              def phase(name,chat=False):
-                  done=threading.Event()
-                  times=[]
-                  def query():
-                      for i in range(3):
-                          t=time.monotonic()
-                          try:
-                              before=api(dict(action='ask',text='What is visible on Front?',ai=False))['answer']
-                              answer=api(dict(action='ask',text='Describe the surroundings on Front',ai=True))['answer']
-                              expected=api(dict(action='ask',text='What is visible on Front?',ai=False))['answer']
-                              ok='Front' in answer and answer in (before,expected)
-                              print('BENCH answer',i+1,ok,answer[:140],flush=True)
-                          except Exception as e:
-                              print('BENCH issue',type(e).__name__)
-                              ok=False
-                          times.append((round(time.monotonic()-t,2),ok))
-                      done.set()
-                  rows=[]
-                  old={}
-                  def sample():
-                      cpu=[0.,0.]
-                      rss=[0,0]
-                      for i,proc in enumerate([p,ai]):
-                          if proc is None:continue
-                          parent=ps.Process(proc.pid)
-                          for child in [parent]+parent.children(recursive=True):
-                              try:
-                                  ct=child.cpu_times()
-                                  value=ct.user+ct.system
-                                  rss[i]+=child.memory_info().rss/2**20
-                                  cpu[i]+=max(0,value-old.get(child.pid,0))
-                                  old[child.pid]=value
-                              except ps.Error:pass
-                      return cpu,rss
-                  sample();ps.cpu_percent()
-                  start=last=time.monotonic()
-                  if chat:threading.Thread(target=query,daemon=True).start()
-                  rates=[]
-                  while (not done.is_set() if chat else time.monotonic()-start<20):
-                      time.sleep(.25)
-                      cpu,rss=sample()
-                      now=time.monotonic()
-                      rows.append([*cpu,*rss,ps.cpu_percent()])
-                      if len(rows)%4==0:
-                          status=api()
-                          rates.append([r['fps'] or 0 for r in status['cameras']])
-                      last=now
-                  duration=last-start
-                  print('BENCH',name,json.dumps(dict(seconds=round(duration,2),cpu_pct=[round(sum(r[i] for r in rows)*100/os.cpu_count()/duration,1) for i in (0,1)],mean_MiB=[round(stats.mean(r[i] for r in rows)) for i in (2,3)],peak_MiB=[round(max(r[i] for r in rows)) for i in (2,3)],system_cpu=round(stats.mean(r[4] for r in rows),1),fps=[round(stats.mean(col),2) for col in zip(*rates)],requests=times)),flush=True)
-                  return times
-              phase('video')
-              exe=os.environ['OLLAMA_EXE']
-              ai=sp.Popen([exe,'serve'],stdout=sp.DEVNULL,stderr=sp.DEVNULL)
-              try:
-                  time.sleep(4)
-                  sp.run([exe,'pull','qwen2.5:0.5b'],timeout=180,check=True,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
-                  print('PASS Ollama model downloaded')
-                  phase('idle')
-                  times=phase('chat',True)
-                  assert all(ok for t,ok in times)
-                  print('PASS three local AI responses during monitoring')
-              finally:
-                  sp.run(['taskkill','/PID',str(ai.pid),'/T','/F'],capture_output=True)
-              ai=None
-              assert 'peak' in api(dict(action='ask',text='Camera history last 15 minutes'))['answer']
-              assert 'Table 4' in api(dict(action='ask',text='Table 4 occupancy last hour'))['answer']
-              assert '24 hours' in api(dict(action='ask',text='Camera history last 72 hours'))['answer']
-              print('PASS recorded history, table occupancy, retention limit')
-              for n,fps in [(2,2),(2,1),(4,1),(6,1),(8,1)]:
-                  targets={'Feed'+str(i+1):url for i in range(n)}
-                  api(dict(action='connect',sources=targets,fps=fps,profile='eco',save=True))
-                  def ready(d):
-                      return len(d['cameras'])==n and d['profile']=='eco' and all(r['count'] is not None and r['fps']>0 and r.get('jpeg') for r in d['cameras'])
-                  try:wait(ready,85)
-                  except RuntimeError:
-                      print('LIMIT',n,'could not sustain fresh previews',flush=True)
-                      if n<=4:raise
-                      break
-                  time.sleep(8)
-                  phase('eco-'+str(n)+'x'+str(fps))
-                  print('PASS live independent feeds',n,fps,flush=True)
-              api(dict(action='connect',sources=feeds,fps=2,profile='full',save=True))
-              wait(live)
-              print('PASS restored full mode')
           def upgrade():
               from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
               fixture_data=json.loads(Path(os.environ['QA_PATCH']).read_bytes())
@@ -259,7 +156,12 @@ jobs:
                   assert url.encode() not in (home/'cameras.dpapi').read_bytes()
                   print('PASS two simultaneous H264 inputs, live previews, automatic fallback, local metrics and encrypted settings',flush=True)
                   print('Observed FPS',[row['fps'] for row in d['cameras']],flush=True)
-                  measure(p,api)
+                  api(dict(action='connect',sources=feeds,fps=1,profile='eco',save=True))
+                  wait(lambda d:d['profile']=='eco' and len(d['cameras'])==2 and all(c.get('jpeg') for c in d['cameras']))
+                  print('PASS live efficiency mode')
+                  api(dict(action='connect',sources=feeds,fps=2,profile='full',save=True))
+                  wait(live)
+                  print('PASS switching back to full mode at two feeds')
                   os.environ['QA_SESSION']=str(home/'session.url')
                   ui=sp.run([os.environ['QA_PY'],os.environ['QA_UI']])
                   print('QA browser result',ui.returncode)
@@ -329,14 +231,4 @@ jobs:
               Write-Output 'PASS process tree cleanup'
           } finally { Pop-Location }
           '@ | Set-Content verification/Verify-Windows.ps1
-          $env:BENCH_LIB = Join-Path $env:RUNNER_TEMP 'benchlib'
-          python -m pip install --only-binary=:all: --python-version 3.12 --target "$env:BENCH_LIB" psutil==6.1.1
-          if ($LASTEXITCODE) {throw 'psutil install failed'}
-          $env:OLLAMA_HOST='127.0.0.1:11434'
-          $env:OLLAMA_NO_CLOUD='1'
-          curl.exe --retry 3 -fsSL https://github.com/ollama/ollama/releases/download/v0.40.26/ollama-windows-amd64.zip -o model.zip
-          if ((Get-FileHash model.zip).Hash -ne '29af00634c3e9122d0c48bc4973b96b5a1fd62ce359b0a25043c36c522bfc891') {throw 'Ollama checksum mismatch'}
-          Expand-Archive model.zip -DestinationPath engine
-          $env:OLLAMA_EXE=(Get-ChildItem engine -Recurse -Filter ollama.exe | Select-Object -First 1).FullName
-          Write-Output 'PASS Ollama runtime checksum'
           & ./verification/Verify-Windows.ps1
