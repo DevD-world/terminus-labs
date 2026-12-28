@@ -1,17 +1,96 @@
-name: Edge Windows preflight
+name: Edge Windows package verification
 on:
   push:
     branches: [edge-windows-qa-v1]
     paths: [.github/workflows/edge-windows-probe.yml]
-permissions: {}
+permissions:
+  id-token: write
 jobs:
-  test:
+  verify:
     runs-on: windows-2022
-    timeout-minutes: 3
+    timeout-minutes: 15
     steps:
-      - name: Check operating system and signing support
+      - name: Retrieve private package using runner identity
         shell: pwsh
         run: |
-          [System.Environment]::OSVersion.VersionString
-          Get-Command ssh-keygen.exe
-          ssh.exe -V
+          $ErrorActionPreference = 'Stop'
+          $uri = "$env:ACTIONS_ID_TOKEN_REQUEST_URL&audience=terminus-edge-windows-qa"
+          $jwt = (Invoke-RestMethod -Uri $uri -Headers @{Authorization="Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN"}).value
+          Write-Output "::add-mask::$jwt"
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -Uri 'https://mere-venture-paperbacks-encouraged.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
+          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne '22ffc5462df9ff9147b25f3b58cdd96ac90bc81307c3b4b7ccae9970f436620e') {throw 'SHA mismatch'}
+          Write-Output 'PASS exact ZIP hash'
+          '22ffc5462df9ff9147b25f3b58cdd96ac90bc81307c3b4b7ccae9970f436620e' | Set-Content Terminus-Edge-Windows-x64.sha256
+      - name: Exercise Windows package
+        shell: pwsh
+        run: |
+          New-Item -Type Directory -Path verification | Out-Null
+          @'
+          """Run with the extracted package's own interpreter inside a disposable Windows VM."""
+          import os,sys,tempfile,subprocess as sp,time,urllib.request,urllib.error,json,signal
+          from pathlib import Path
+          if sys.platform!='win32' or sys.maxsize<2**32:
+              raise SystemExit("A native Windows x64 test is required")
+          base=Path.cwd()
+          if Path(sys.executable).resolve()!=(base/'python/python.exe').resolve():
+              raise SystemExit('Use bundled interpreter')
+          def require(ok,label):
+              if not ok: raise RuntimeError(label)
+              print('PASS',label,flush=True)
+
+          with tempfile.TemporaryDirectory() as home:
+              env=dict(os.environ,USERPROFILE=home,HOME=home)
+              sp.run([sys.executable,'-IBu','diagnostics.py'],env=env,timeout=300,check=True)
+              p=sp.Popen([sys.executable,'-IBu','edge.py','--quiet'],stdout=sp.PIPE,text=True,env=env)
+              try:
+                  line=p.stdout.readline().strip()
+                  if not line.startswith('Open this private address'): raise RuntimeError('dashboard failed to start')
+                  root,key=line.split()[-1].split('/#')
+                  require(root=='http://127.0.0.1:18764','loopback bind')
+                  require(b'Site monitor' in urllib.request.urlopen(root,timeout=5).read(),'dashboard served')
+                  def api(payload=None,token=key,origin=root):
+                      r=urllib.request.Request(root+('/action' if payload else '/status'),
+                           json.dumps(payload).encode() if payload else None,
+                           {'Origin':origin,'Content-Type':'application/json','X-Edge':token})
+                      with urllib.request.urlopen(r,timeout=15) as res: return json.load(res)
+                  for args in [dict(token='wrong'),dict(payload={'action':'forget'},origin='https://invalid.example')]:
+                      try: api(**args)
+                      except urllib.error.HTTPError as e: require(e.code==403,'unauthorized request denied')
+                      else: raise RuntimeError('access check failed')
+                  for i in range(90):
+                      d=api()
+                      if d['enabled'] and not d['offline']:break
+                      time.sleep(1)
+                  require(d['enabled'] and not d['offline'],'live signed enable')
+                  dummy='rtsp://synthetic:test-only@127.0.0.1:65530/fixture'
+                  api(dict(action='connect',sources={'Test':dummy},fps=2,save=True))
+                  time.sleep(4)
+                  d=api()
+                  require(d['saved'] and d['running'] and dummy not in json.dumps(d),'monitor process and credential redaction')
+                  f=Path(home)/'.terminus-edge/cameras.dpapi'
+                  require(f.exists() and dummy.encode() not in f.read_bytes(),'encrypted credentials')
+                  api(dict(action='forget'))
+                  require(not f.exists() and not api()['running'],'stop and forget')
+              finally:
+                  p.terminate()
+                  p.wait(timeout=15)
+          '@ | Set-Content verification/windows_probe.py
+          @'
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path (Split-Path $PSScriptRoot) 'Terminus-Edge-Windows-x64.zip'
+          $expected = ((Get-Content -Raw ([IO.Path]::ChangeExtension($zip,"sha256"))).Trim() -split " ")[0]
+          if ((Get-FileHash -Algorithm SHA256 $zip).Hash -ne $expected) { throw 'Archive checksum mismatch' }
+          $work = Join-Path $env:TEMP ('Terminus test ' + [Guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $zip -DestinationPath $work
+          Push-Location (Join-Path $work 'Terminus Edge')
+          try {
+              & '.\python\python.exe' -IBu (Join-Path $PSScriptRoot 'windows_probe.py')
+              if ($LASTEXITCODE -ne 0) { throw 'Windows probe failed' }
+              Start-Sleep -Seconds 3
+              $left = Get-Process python -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$work\*" }
+              if ($left) { throw 'Worker left running after launcher exit' }
+              Write-Output 'PASS process tree cleanup'
+          } finally { Pop-Location }
+          '@ | Set-Content verification/Verify-Windows.ps1
+          & ./verification/Verify-Windows.ps1
