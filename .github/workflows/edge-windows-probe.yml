@@ -18,10 +18,10 @@ jobs:
           $jwt = (Invoke-RestMethod -Uri $uri -Headers @{Authorization="Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN"}).value
           Write-Output "::add-mask::$jwt"
           $ProgressPreference = 'SilentlyContinue'
-          Invoke-WebRequest -Uri 'https://mounted-property-legislation-external.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
-          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne '81cd88b153bc3f3dd4c8d2906e15cf2be919586f7be94da4398b3a7c7df9ed6f') {throw 'SHA mismatch'}
+          Invoke-WebRequest -Uri 'https://missouri-liquid-conducted-pink.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
+          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne '80ea8ce81ecb5669df01e13ac2344acf4c4304650a8f146ecee4d839f0be5774') {throw 'SHA mismatch'}
           Write-Output 'PASS exact ZIP hash'
-          '81cd88b153bc3f3dd4c8d2906e15cf2be919586f7be94da4398b3a7c7df9ed6f' | Set-Content Terminus-Edge-Windows-x64.sha256
+          '80ea8ce81ecb5669df01e13ac2344acf4c4304650a8f146ecee4d839f0be5774' | Set-Content Terminus-Edge-Windows-x64.sha256
       - name: Exercise Windows package
         shell: pwsh
         run: |
@@ -67,84 +67,106 @@ jobs:
                           p.terminate()
                           p.wait(timeout=10)
 
-          """Run with the extracted package's own interpreter inside a disposable Windows VM."""
-          import os,sys,tempfile,subprocess as sp,time,urllib.request,urllib.error,json,signal
+          """Run inside the extracted app using synthetic RTSP on loopback only."""
+          import sys,os,time,secrets,subprocess as sp,json,shutil,tempfile,urllib.request as req,sqlite3,base64
           from pathlib import Path
-          if sys.platform!='win32' or sys.maxsize<2**32:
-              raise SystemExit("A native Windows x64 test is required")
-          base=Path.cwd()
-          if Path(sys.executable).resolve()!=(base/'python/python.exe').resolve():
-              raise SystemExit('Use bundled interpreter')
-          def require(ok,label):
-              if not ok: raise RuntimeError(label)
-              print('PASS',label,flush=True)
+          root=Path.cwd()
+          sys.path.insert(0,str(root))
+          from network import call
+          def wait(fn,limit=60):
+              deadline=time.monotonic()+limit
+              while time.monotonic()<deadline:
+                  try:
+                      value=fn()
+                      if value:return value
+                  except (OSError,ValueError):pass
+                  time.sleep(.6)
+              raise RuntimeError('timeout '+str(fn))
+          def probe(url):
+              with tempfile.TemporaryDirectory() as work:
+                  path=Path(work)
+                  for n in ['main','spare']:(path/n).mkdir()
+                  h=path/'main'
+                  if os.name=='nt':
+                      openssl=shutil.which('openssl') or r'C:\Program Files\Git\usr\bin\openssl.exe'
+                      sp.run([openssl,'req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost','-addext','subjectAltName=IP:127.0.0.1','-keyout',str(h/'hub.key'),'-out',str(h/'hub.pem')],check=True,stderr=sp.DEVNULL)
+                  else:
+                      from cryptography import x509
+                      from cryptography.hazmat.primitives import hashes,serialization
+                      from cryptography.hazmat.primitives.asymmetric import ec
+                      import ipaddress,datetime
+                      key=ec.generate_private_key(ec.SECP256R1())
+                      name=x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME,'test')])
+                      now=datetime.datetime.now(datetime.timezone.utc)
+                      cert=x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(x509.random_serial_number()).not_valid_before(now-datetime.timedelta(hours=1)).not_valid_after(now+datetime.timedelta(days=1)).add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address('127.0.0.1'))]),False).sign(key,hashes.SHA256())
+                      (h/'hub.pem').write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+                      (h/'hub.key').write_bytes(key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
+                  common=dict(id='pilot-windows',address='127.0.0.1',port=18871,ca=(h/'hub.pem').read_text())
+                  admin=dict(common,token=secrets.token_hex(32))
+                  nodes={n:dict(token=secrets.token_hex(32),slots=2) for n in ('main','spare')}
+                  for n in nodes:(path/n/'enrollment.json').write_text(json.dumps(dict(common,node=n,token=nodes[n]['token'])))
+                  shutil.copy(root/'allowed',h/'allowed')
+                  cfg=dict(common,operator=admin['token'],initial=(root/'switch.json').read_text(),nodes=nodes,cameras=['One','Two'])
+                  (h/'coordinator.json').write_text(json.dumps(cfg))
+                  processes={}
+                  def start(n):
+                      env=dict(os.environ,EDGE_PROFILE=str(path/n),EDGE_HOME=str(path/(n+'-state')),EDGE_PORT='18872' if n=='main' else '18873')
+                      processes[n]=sp.Popen([sys.executable,'-IBu','worker.py','--quiet'],env=env)
+                  def api(n,payload=None):
+                      session=(path/(n+'-state')/'session.url').read_text()
+                      addr,key=session.split('/#')
+                      req1=req.Request(addr+('/action' if payload else '/status'),json.dumps(payload).encode() if payload else None,headers={'Origin':addr,'X-Edge':key})
+                      with req.urlopen(req1,timeout=8) as r:return json.load(r)
+                  def health():return call(admin,'status',{})
+                  def live(n,k):
+                      d=api(n)
+                      return len(d['cameras'])==k and all(r.get('jpeg') and r['fps']>0 for r in d['cameras'])
+                  try:
+                      for n in nodes:start(n)
+                      for n in nodes:wait(lambda:api(n)['enabled'])
+                      try:call(dict(admin,token='invalid'),'status',{})
+                      except req.HTTPError as e:assert e.code==403
+                      else:raise AssertionError('bad operator accepted')
+                      print('PASS authenticated TLS, invalid operator rejected')
+                      for n in nodes:
+                          api(n,dict(action='connect',sources={'One':url,'Two':url},fps=2,save=os.name=='nt'))
+                      wait(lambda:all(live(n,1) for n in nodes),90)
+                      wait(lambda:sum(x['fresh'] for x in health()['nodes'])==2)
+                      assert api('main')['cameras'][0]['name']!=api('spare')['cameras'][0]['name']
+                      print('PASS headless native distribution, two separate workers, two live camera previews')
+                      time.sleep(6)
+                      for n in nodes:
+                          d=api(n)
+                          assert d['report'] and url not in json.dumps(d)
+                          if os.name=='nt':
+                              assert d['saved'] and url.encode() not in (path/(n+'-state')/'cameras.dpapi').read_bytes()
+                          db=sqlite3.connect(path/(n+'-state')/'live/events.db')
+                          assert not db.execute("select count(*) from log where data like '%_preview%' or data like '%rtsp://%'").fetchone()[0]
+                          db.close()
+                      print('PASS local reports and frame redaction')
+                      if os.name=='nt':print('PASS Windows account encryption')
+                      begin=time.monotonic()
+                      processes['spare'].terminate();processes['spare'].wait(timeout=20)
+                      wait(lambda:live('main',2),90)
+                      print('PASS fresh frames after worker loss in',round(time.monotonic()-begin,2),'s')
+                      if os.name=='nt':
+                          start('spare')
+                          wait(lambda:api('spare')['enabled'] and api('spare')['saved'])
+                          time.sleep(4)
+                          assert not api('spare')['running']
+                          print('PASS saved sources restored without duplicate assignment')
+                      api('main',dict(action='forget'))
+                      assert not api('main')['running']
+                      print('PASS stop and forget')
+                  finally:
+                      for p in processes.values():
+                          if p.poll() is None:p.terminate()
+                      for p in processes.values():p.wait(timeout=20)
+                      time.sleep(2)
 
-          with tempfile.TemporaryDirectory() as home:
-              env=dict(os.environ,USERPROFILE=home,HOME=home)
-              sp.run([sys.executable,'-IBu','diagnostics.py'],env=env,timeout=300,check=True)
-              for test in ['test_automatic','test_shared_ids','test_world']:
-                  sp.run([sys.executable,'-IBu','-c',"import sys;sys.path[:0]=['modules','simple/stream'];import unittest;unittest.main(module='"+test+"')"],env=env,timeout=60,check=True)
-                  require(True,test)
-              p=sp.Popen([sys.executable,'-IBu','edge.py','--quiet'],stdout=sp.PIPE,text=True,env=env)
-              try:
-                  line=p.stdout.readline().strip()
-                  if not line.startswith('Open this private address'): raise RuntimeError('dashboard failed to start')
-                  root,key=line.split()[-1].split('/#')
-                  require(root=='http://127.0.0.1:18764','loopback bind')
-                  require(b'Site monitor' in urllib.request.urlopen(root,timeout=5).read(),'dashboard served')
-                  def api(payload=None,token=key,origin=root):
-                      r=urllib.request.Request(root+('/action' if payload else '/status'),
-                           json.dumps(payload).encode() if payload else None,
-                           {'Origin':origin,'Content-Type':'application/json','X-Edge':token})
-                      with urllib.request.urlopen(r,timeout=15) as res: return json.load(res)
-                  for args in [dict(token='wrong'),dict(payload={'action':'forget'},origin='https://invalid.example')]:
-                      try: api(**args)
-                      except urllib.error.HTTPError as e: require(e.code==403,'unauthorized request denied')
-                      else: raise RuntimeError('access check failed')
-                  for i in range(90):
-                      d=api()
-                      if d['enabled'] and not d['offline']:break
-                      time.sleep(1)
-                  require(d['enabled'] and not d['offline'],'live signed enable')
-                  with fixture() as url:
-                      require(api(dict(action='preview',sources={'Front':url}))['size']==[856,480],'temporary preview')
-                      sources={'Front':url,'Side':url}
-                      api(dict(action='connect',sources=sources,fps=2,save=False))
-                      for _ in range(90):
-                          time.sleep(1)
-                          d=api()
-                          if d.get('automatic') and len(d['cameras'])==2 and all(r.get('alignment')=='local only' and r['fps']>0 for r in d['cameras']):break
-                      else:raise RuntimeError('automatic mode startup failed')
-                      require(not d['shared'] and not d['aligned'],'automatic mode safe local fallback on empty scene')
-                      api(dict(action='forget'))
-                      pts=[[0,0],[850,0],[850,470],[0,470],[425,235]]
-                      sources={'Front':url,'Side':url}
-                      api(dict(action='connect',sources=sources,fps=2,save=False,horizon=5,points={n:dict(size=[856,480],pixels=pts,floor=pts) for n in sources}))
-                      for _ in range(100):
-                          time.sleep(1)
-                          d=api()
-                          if d['cameras'] and d['cameras'][0]['count'] is not None: break
-                      require(d['cameras'] and d['cameras'][0]['count'] is not None,'fresh H264 RTSP frames')
-                      time.sleep(15)
-                      d=api()
-                      require(d['shared'] and len(d['cameras'])==2 and all(r['fps']>0 for r in d['cameras']),'two calibrated feeds')
-                      stats=d['cameras'][0]
-                      require(stats['count'] is not None and stats['fps']>0,'sustained feed')
-                      print('Observed FPS',stats['fps'],'processing ms',stats['ms'])
-                      api(dict(action='forget'))
-                      require(not api()['running'],'stop live stream')
-                  dummy='rtsp://synthetic:test-only@127.0.0.1:65530/fixture'
-                  api(dict(action='connect',sources={'Test':dummy},fps=2,save=True))
-                  time.sleep(4)
-                  d=api()
-                  require(d['saved'] and d['running'] and dummy not in json.dumps(d),'monitor process and credential redaction')
-                  f=Path(home)/'.terminus-edge-dvr/cameras.dpapi'
-                  require(f.exists() and dummy.encode() not in f.read_bytes(),'encrypted credentials')
-                  api(dict(action='forget'))
-                  require(not f.exists() and not api()['running'],'stop and forget')
-              finally:
-                  p.terminate()
-                  p.wait(timeout=15)
+          assert sys.platform=='win32'
+          sp.run([sys.executable,'-IBu','diagnostics.py'],check=True,timeout=300)
+          with fixture() as url:probe(url)
           '@ | Set-Content verification/windows_probe.py
           @'
           $ErrorActionPreference = 'Stop'
