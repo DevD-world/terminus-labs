@@ -102,8 +102,25 @@ jobs:
               runtime=Path(folder)
               home=runtime/'state'
               env=dict(os.environ,EDGE_HOME=str(home),USERPROFILE=folder,HOME=folder)
+              import ctypes as c
+              from ctypes import wintypes as w
+              kernel=c.WinDLL('kernel32',use_last_error=True)
+              kernel.CreateJobObjectW.restype=w.HANDLE
+              group=w.HANDLE(kernel.CreateJobObjectW(None,None))
+              if not group.value:raise c.WinError(c.get_last_error())
+              class Accounting(c.Structure):
+                  _fields_=[(n,c.c_int64) for n in ('user','kernel','periodUser','periodKernel')]+[(n,w.DWORD) for n in ('faults','processes','active','terminated')]
+              def total():
+                  data=Accounting()
+                  if not kernel.QueryInformationJobObject(group,1,c.byref(data),c.sizeof(data),None):raise c.WinError(c.get_last_error())
+                  return (data.user+data.kernel)/10000000,data.processes,data.active
               def launch():
-                  return sp.Popen([sys.executable,'-IBu','runner.py','--quiet'],env=env)
+                  proc=sp.Popen([sys.executable,'-IBu','-c',"import sys,runpy;sys.stdin.readline();runpy.run_path('runner.py',run_name='__main__')",'--quiet'],env=env,stdin=sp.PIPE)
+                  if not kernel.AssignProcessToJobObject(group,w.HANDLE(proc._handle)):
+                      proc.kill()
+                      raise c.WinError(c.get_last_error())
+                  proc.stdin.write(b'go\n');proc.stdin.close()
+                  return proc
               def api(payload=None):
                   addr,key=(home/'session.url').read_text().strip().split('/#')
                   assert addr=='http://127.0.0.1:18784'
@@ -166,6 +183,7 @@ jobs:
                   data={name:[] for name in feeds}
                   first,other,pids=snapshot()
                   ps.cpu_percent()
+                  initial=total()
                   start=time.monotonic()
                   samples=[]
                   drops=0
@@ -188,8 +206,11 @@ jobs:
                       distinct+=int(len(hashes)==8)
                   final,external,_=snapshot()
                   elapsed=time.monotonic()-start
+                  finish=total()
                   def share(diff):return round(100*diff/elapsed/os.cpu_count(),2)
                   rss,private,replay_mem,host,avail=zip(*samples)
+                  print('ACCOUNT',initial,finish,'job_cpu_pct',share(finish[0]-initial[0]),flush=True)
+                  assert initial[2]>=9 and finish[2]>=9
                   print('BENCH',json.dumps(dict(duration=round(elapsed,2),checks=len(next(iter(data.values()))),fresh=fresh,distinct=distinct,process_changes=drops,app_cpu=share(final[0]-first[0]),rss_mean=round(stats.mean(rss)),rss_peak=round(max(rss)),private_mean=round(stats.mean(private)),private_peak=round(max(private)),playback_cpu=share(external[0]-other[0]),playback_ram=round(stats.mean(replay_mem)),system_cpu=round(stats.mean(host),1),min_available=round(min(avail)))),flush=True)
                   for n,values in data.items():
                       fps,counts,ages,images=zip(*values)
