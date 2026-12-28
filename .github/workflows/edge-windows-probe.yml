@@ -1,4 +1,4 @@
-name: Edge Windows package verification
+name: Edge Windows full release verification
 on:
   push:
     branches: [edge-windows-qa-v1]
@@ -60,11 +60,12 @@ jobs:
                   page.click('#updates')
                   page.on('dialog',lambda dialog:dialog.accept())
                   page.click('#installNow')
-                  wait(lambda:call('service')['build']>108 and call('service')['status']=='Connected','installed update and pairing survived restart')
+                  wait(lambda:call('service')['build']>109 and call('service')['status']=='Connected','installed update and pairing survived restart')
                   page.reload()
                   expect(page.locator('meta[name="qa-release"]')).to_have_count(1)
                   page.click('#updates')
                   expect(page.locator('#releaseTitle')).to_contain_text('up to date')
+                  assert pathlib.Path('active.json').exists()
                   print('PASS updated UI and version',flush=True)
                   browser.close()
           finally:
