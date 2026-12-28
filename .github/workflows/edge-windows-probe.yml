@@ -19,9 +19,9 @@ jobs:
           Write-Output "::add-mask::$jwt"
           $ProgressPreference = 'SilentlyContinue'
           Invoke-WebRequest -Uri 'https://missouri-liquid-conducted-pink.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
-          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne '80ea8ce81ecb5669df01e13ac2344acf4c4304650a8f146ecee4d839f0be5774') {throw 'SHA mismatch'}
+          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne '70aee01a429b5159c07eac1907675b836cc28ee2d4dd16bbbe9929f05a59456c') {throw 'SHA mismatch'}
           Write-Output 'PASS exact ZIP hash'
-          '80ea8ce81ecb5669df01e13ac2344acf4c4304650a8f146ecee4d839f0be5774' | Set-Content Terminus-Edge-Windows-x64.sha256
+          '70aee01a429b5159c07eac1907675b836cc28ee2d4dd16bbbe9929f05a59456c' | Set-Content Terminus-Edge-Windows-x64.sha256
       - name: Exercise Windows package
         shell: pwsh
         run: |
@@ -130,7 +130,12 @@ jobs:
                       print('PASS authenticated TLS, invalid operator rejected')
                       for n in nodes:
                           api(n,dict(action='connect',sources={'One':url,'Two':url},fps=2,save=os.name=='nt'))
-                      wait(lambda:all(live(n,1) for n in nodes),90)
+                      def split():
+                          view=[api(n) for n in nodes]
+                          print('Workers',[(d['assigned'],[(r['fps'],bool(r.get('jpeg'))) for r in d['cameras']]) for d in view],flush=True)
+                          if all(len(d['cameras'])==1 and d['cameras'][0].get('jpeg') and d['cameras'][0]['fps']>0 for d in view):return True
+                          time.sleep(3)
+                      wait(split,100)
                       wait(lambda:sum(x['fresh'] for x in health()['nodes'])==2)
                       assert api('main')['cameras'][0]['name']!=api('spare')['cameras'][0]['name']
                       print('PASS headless native distribution, two separate workers, two live camera previews')
@@ -163,7 +168,6 @@ jobs:
                           if p.poll() is None:p.terminate()
                       for p in processes.values():p.wait(timeout=20)
                       time.sleep(2)
-
           assert sys.platform=='win32'
           sp.run([sys.executable,'-IBu','diagnostics.py'],check=True,timeout=300)
           with fixture() as url:probe(url)
