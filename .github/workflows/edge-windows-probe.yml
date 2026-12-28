@@ -8,7 +8,7 @@ permissions:
 jobs:
   verify:
     runs-on: windows-2022
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Retrieve private package using runner identity
         shell: pwsh
@@ -18,10 +18,10 @@ jobs:
           $jwt = (Invoke-RestMethod -Uri $uri -Headers @{Authorization="Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN"}).value
           Write-Output "::add-mask::$jwt"
           $ProgressPreference = 'SilentlyContinue'
-          Invoke-WebRequest -Uri 'https://waiver-paintball-judges-return.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
-          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne '064c68a81c43d6fc6ba72f6ad947f62b6c1e0cd40c6f88abcbf5b7a207bdd2a6') {throw 'SHA mismatch'}
+          Invoke-WebRequest -Uri 'https://essays-slides-learn-enables.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
+          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne 'e8847473dbf6659efa554ddac33686052c638f174a664e597b49c6c46ecef1c1') {throw 'SHA mismatch'}
           Write-Output 'PASS exact ZIP hash'
-          '064c68a81c43d6fc6ba72f6ad947f62b6c1e0cd40c6f88abcbf5b7a207bdd2a6' | Set-Content Terminus-Edge-Windows-x64.sha256
+          'e8847473dbf6659efa554ddac33686052c638f174a664e597b49c6c46ecef1c1' | Set-Content Terminus-Edge-Windows-x64.sha256
       - name: Exercise Windows package
         shell: pwsh
         run: |
@@ -69,6 +69,76 @@ jobs:
 
           """Windows single-PC QA, no enrolled sites or user credentials."""
           import os,sys,json,time,urllib.error,base64
+          import threading, statistics as stats
+          def measure(p,api):
+              sys.path.insert(0,os.environ['BENCH_LIB'])
+              import psutil as ps
+              print('BENCH host',os.cpu_count(),round(ps.virtual_memory().total/2**30,2),'GiB',os.environ['PROCESSOR_IDENTIFIER'],flush=True)
+              assert api(dict(action='service'))['build']==100
+              assert 'FPS' in api(dict(action='ask',text='How to improve FPS?',ai=False))['answer']
+              print('PASS Service Edition build and offline FAQ')
+              ai=None
+              def phase(name,chat=False):
+                  done=threading.Event()
+                  times=[]
+                  def query():
+                      for i in range(3):
+                          t=time.monotonic()
+                          try:
+                              answer=api(dict(action='ask',text='How can I keep monitoring after closing the browser?',ai=True))['answer']
+                              ok=answer.startswith('Local AI · ') and len(answer)>12
+                              print('BENCH answer',i+1,ok,len(answer),flush=True)
+                          except Exception as e:
+                              print('BENCH issue',type(e).__name__)
+                              ok=False
+                          times.append((round(time.monotonic()-t,2),ok))
+                      done.set()
+                  rows=[]
+                  old={}
+                  def sample():
+                      cpu=[0.,0.]
+                      rss=[0,0]
+                      for i,proc in enumerate([p,ai]):
+                          if proc is None:continue
+                          parent=ps.Process(proc.pid)
+                          for child in [parent]+parent.children(recursive=True):
+                              try:
+                                  ct=child.cpu_times()
+                                  value=ct.user+ct.system
+                                  rss[i]+=child.memory_info().rss/2**20
+                                  cpu[i]+=max(0,value-old.get(child.pid,0))
+                                  old[child.pid]=value
+                              except ps.Error:pass
+                      return cpu,rss
+                  sample();ps.cpu_percent()
+                  start=last=time.monotonic()
+                  if chat:threading.Thread(target=query,daemon=True).start()
+                  rates=[]
+                  while (not done.is_set() if chat else time.monotonic()-start<20):
+                      time.sleep(.25)
+                      cpu,rss=sample()
+                      now=time.monotonic()
+                      rows.append([*cpu,*rss,ps.cpu_percent()])
+                      if len(rows)%4==0:
+                          status=api()
+                          rates.append([r['fps'] or 0 for r in status['cameras']])
+                      last=now
+                  duration=last-start
+                  print('BENCH',name,json.dumps(dict(seconds=round(duration,2),cpu_pct=[round(sum(r[i] for r in rows)*100/os.cpu_count()/duration,1) for i in (0,1)],mean_MiB=[round(stats.mean(r[i] for r in rows)) for i in (2,3)],peak_MiB=[round(max(r[i] for r in rows)) for i in (2,3)],system_cpu=round(stats.mean(r[4] for r in rows),1),fps=[round(stats.mean(col),2) for col in zip(*rates)],requests=times)),flush=True)
+                  return times
+              phase('video')
+              exe=os.environ['OLLAMA_EXE']
+              ai=sp.Popen([exe,'serve'],stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+              try:
+                  time.sleep(4)
+                  sp.run([exe,'pull','qwen2.5:0.5b'],timeout=180,check=True,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+                  print('PASS Ollama model downloaded')
+                  phase('idle')
+                  times=phase('chat',True)
+                  assert all(ok for t,ok in times)
+                  print('PASS three local AI responses during monitoring')
+              finally:
+                  sp.run(['taskkill','/PID',str(ai.pid),'/T','/F'],capture_output=True)
           assert os.name=='nt'
           root=Path.cwd()
           assert not any((root/name).exists() for name in ['network.py','Profile','switch.json','site.json','control.py'])
@@ -86,7 +156,7 @@ jobs:
                   addr,key=(home/'session.url').read_text().strip().split('/#')
                   assert addr=='http://127.0.0.1:18784'
                   request=urllib.request.Request(addr+('/action' if payload else '/status'),json.dumps(payload).encode() if payload else None,headers={'Origin':addr,'X-Edge':key})
-                  with urllib.request.urlopen(request,timeout=18) as r:return json.load(r)
+                  with urllib.request.urlopen(request,timeout=40) as r:return json.load(r)
               def wait(check,limit=100):
                   end=time.time()+limit
                   while time.time()<end:
@@ -120,6 +190,7 @@ jobs:
                   assert url.encode() not in (home/'cameras.dpapi').read_bytes()
                   print('PASS two simultaneous H264 inputs, live previews, automatic fallback, local metrics and encrypted settings',flush=True)
                   print('Observed FPS',[row['fps'] for row in d['cameras']],flush=True)
+                  measure(p,api)
                   stop(p)
                   p=launch()
                   wait(live)
@@ -147,4 +218,14 @@ jobs:
               Write-Output 'PASS process tree cleanup'
           } finally { Pop-Location }
           '@ | Set-Content verification/Verify-Windows.ps1
+          $env:BENCH_LIB = Join-Path $env:RUNNER_TEMP 'benchlib'
+          python -m pip install --only-binary=:all: --python-version 3.12 --target "$env:BENCH_LIB" psutil==6.1.1
+          if ($LASTEXITCODE) {throw 'psutil install failed'}
+          $env:OLLAMA_HOST='127.0.0.1:11434'
+          $env:OLLAMA_NO_CLOUD='1'
+          curl.exe --retry 3 -fsSL https://github.com/ollama/ollama/releases/download/v0.40.26/ollama-windows-amd64.zip -o model.zip
+          if ((Get-FileHash model.zip).Hash -ne '29af00634c3e9122d0c48bc4973b96b5a1fd62ce359b0a25043c36c522bfc891') {throw 'Ollama checksum mismatch'}
+          Expand-Archive model.zip -DestinationPath engine
+          $env:OLLAMA_EXE=(Get-ChildItem engine -Recurse -Filter ollama.exe | Select-Object -First 1).FullName
+          Write-Output 'PASS Ollama runtime checksum'
           & ./verification/Verify-Windows.ps1
