@@ -18,12 +18,12 @@ jobs:
           $jwt = (Invoke-RestMethod -Uri $uri -Headers @{Authorization="Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN"}).value
           Write-Output "::add-mask::$jwt"
           $ProgressPreference = 'SilentlyContinue'
-          Invoke-WebRequest -Uri 'https://watched-shopzilla-ministers-pee.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
-          Invoke-WebRequest -Uri 'https://watched-shopzilla-ministers-pee.trycloudflare.com/upgrade' -Headers @{Authorization="Bearer $jwt"} -OutFile 'baseline.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
-          if ((Get-FileHash baseline.zip).Hash -ne '11cbb497de001ffb7769df6445a16d6d82831cc7f7e8f80c40707bf351fd20d3') {throw 'Baseline mismatch'}
-          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne 'e01e8514a347669f5f46f213d991e4b71098f5cbd42732cfbc13df7fbc4aff2c') {throw 'SHA mismatch'}
+          Invoke-WebRequest -Uri 'https://pilot-scholars-understand-jessica.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
+          Invoke-WebRequest -Uri 'https://pilot-scholars-understand-jessica.trycloudflare.com/upgrade' -Headers @{Authorization="Bearer $jwt"} -OutFile 'baseline.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
+          if ((Get-FileHash baseline.zip).Hash -ne '3b372febfe6381e13e7cbce803d6d0628955ef1fcea6d29a8363c6055c33c75d') {throw 'Baseline mismatch'}
+          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne '994c8e30be570d84334d879b32c414b7a18d78f6d3a269a3112b331877160d1a') {throw 'SHA mismatch'}
           Write-Output 'PASS exact ZIP hash'
-          'e01e8514a347669f5f46f213d991e4b71098f5cbd42732cfbc13df7fbc4aff2c' | Set-Content Terminus-Edge-Windows-x64.sha256
+          '994c8e30be570d84334d879b32c414b7a18d78f6d3a269a3112b331877160d1a' | Set-Content Terminus-Edge-Windows-x64.sha256
       - name: Exercise Windows package
         shell: pwsh
         run: |
@@ -125,7 +125,7 @@ jobs:
                       fingerprints=list(pool.map(convert,sources))
                   assert all(len(set(col))==8 for col in zip(*fingerprints))
                   print('PASS eight unique files and eight unique decoded sequences',flush=True)
-                  if build==104:parity(root,sources)
+                  if build==105:parity(root,sources)
                   (root/'lab.yml').write_text('rtspAddress: 127.0.0.1:18554\nrtspTransports: [tcp]\nrtmp: false\nhls: false\nwebrtc: false\nsrt: false\npaths:\n'+''.join('  cam'+str(i)+':\n' for i in range(8)))
                   jobs=[]
                   try:
@@ -151,7 +151,7 @@ jobs:
                   source=prev.read('realtime/pixels.py').decode()
               old={}
               exec(compile(source,'baseline_adapter','exec'),old)
-              os.environ['TERMINUS_THREADS']='2'
+              os.environ['TERMINUS_THREADS']='1'
               before=old['Direct']()
               from pixels import Direct
               os.environ['TERMINUS_THREADS']='1'
@@ -206,7 +206,7 @@ jobs:
               old={n:prev.read(n) for n in prev.namelist()}
           new={n:(root/n).read_bytes() for n in old}
           ui=1
-          for build,files in [(103,old),(104,new)]:
+          for build,files in [(104,old),(105,new)]:
               print('BUILD',build,flush=True)
               for n,raw in files.items():(root/n).write_bytes(raw)
               with fixture() as url,tempfile.TemporaryDirectory() as folder:
@@ -314,7 +314,7 @@ jobs:
                               j=row.get('jpeg')
                               if j:hashes.add(hashlib.sha256(j.encode()).digest())
                               data[n].append((row.get('fps',0),row.get('count'),row.get('age'),bool(j)))
-                          if build==104 and rows:
+                          if build==105 and rows:
                               overlays+=sum(bool(row.get('overlay')) for row in rows.values())
                           fresh+=int(len(rows)==8 and all(r.get('jpeg') and r['fps']>0 and r['count'] is not None for r in rows.values()))
                           distinct+=int(len(hashes)==8)
@@ -332,9 +332,9 @@ jobs:
                           print('FEED',n,'fps',round(stats.mean(fps),3),'peak_people',max((c for c in counts if c!=None),default=None),'max_age',max((a for a in ages if a!=None),default=None),'previews',sum(images))
                       assert all(j.poll() is None for j in jobs)
                       assert distinct and fresh
-                      if build==104:assert overlays
+                      if build==105:assert overlays
                       print('PASS eight independent publishers and distinct live previews')
-                      if build==104:
+                      if build==105:
                           os.environ['QA_SESSION']=str(home/'session.url')
                           result=sp.run([os.environ['QA_PY'],os.environ['QA_UI']],timeout=120)
                           ui=result.returncode
@@ -347,6 +347,24 @@ jobs:
                       if p.poll() is None:stop(p)
 
           assert ui==0
+          import shutil,hashlib,slots_update,service
+          with tempfile.TemporaryDirectory() as scratch:
+              lab=Path(scratch)
+              archive=Path(os.environ['GITHUB_WORKSPACE'])/'Terminus-Edge-Windows-x64.zip'
+              key=lab/'temporary'
+              sp.run(['ssh-keygen','-q','-t','ed25519','-N','','-f',str(key)],check=True)
+              (lab/'trusted').write_text('terminus '+key.with_suffix('.pub').read_text())
+              service.save(lab/'build.json',dict(build=104))
+              meta=dict(kind='release',build=105,digest=hashlib.sha256(archive.read_bytes()).hexdigest(),size=archive.stat().st_size)
+              body=json.dumps(meta)
+              sig=sp.run(['ssh-keygen','-Y','sign','-f',str(key),'-n','edge-service-v1'],input=body.encode(),capture_output=True,check=True).stdout
+              service.save(lab/'incoming.json',[body,base64.b64encode(sig).decode()])
+              shutil.copyfile(archive,lab/'incoming.zip')
+              active=slots_update.stage(lab,lab)
+              assert service.version(active)==105
+              sp.run([str(active/'python/python.exe'),'-IB','-c',"import sys;sys.path.insert(0,'.');import service,slots_update"],cwd=active,check=True)
+              print('PASS signed full archive staging and Windows runtime start')
+
           '@ | Set-Content verification/windows_probe.py
           @'
           $ErrorActionPreference = 'Stop'
