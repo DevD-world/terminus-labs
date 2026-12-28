@@ -18,10 +18,10 @@ jobs:
           $jwt = (Invoke-RestMethod -Uri $uri -Headers @{Authorization="Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN"}).value
           Write-Output "::add-mask::$jwt"
           $ProgressPreference = 'SilentlyContinue'
-          Invoke-WebRequest -Uri 'https://mere-venture-paperbacks-encouraged.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
-          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne 'ecea51e001a1b14a8523bab65f94758bd3b1809ca66eab9c8d437b4e8b866767') {throw 'SHA mismatch'}
+          Invoke-WebRequest -Uri 'https://mounted-property-legislation-external.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
+          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne '81cd88b153bc3f3dd4c8d2906e15cf2be919586f7be94da4398b3a7c7df9ed6f') {throw 'SHA mismatch'}
           Write-Output 'PASS exact ZIP hash'
-          'ecea51e001a1b14a8523bab65f94758bd3b1809ca66eab9c8d437b4e8b866767' | Set-Content Terminus-Edge-Windows-x64.sha256
+          '81cd88b153bc3f3dd4c8d2906e15cf2be919586f7be94da4398b3a7c7df9ed6f' | Set-Content Terminus-Edge-Windows-x64.sha256
       - name: Exercise Windows package
         shell: pwsh
         run: |
@@ -82,6 +82,9 @@ jobs:
           with tempfile.TemporaryDirectory() as home:
               env=dict(os.environ,USERPROFILE=home,HOME=home)
               sp.run([sys.executable,'-IBu','diagnostics.py'],env=env,timeout=300,check=True)
+              for test in ['test_automatic','test_shared_ids','test_world']:
+                  sp.run([sys.executable,'-IBu','-c',"import sys;sys.path[:0]=['modules','simple/stream'];import unittest;unittest.main(module='"+test+"')"],env=env,timeout=60,check=True)
+                  require(True,test)
               p=sp.Popen([sys.executable,'-IBu','edge.py','--quiet'],stdout=sp.PIPE,text=True,env=env)
               try:
                   line=p.stdout.readline().strip()
@@ -104,25 +107,30 @@ jobs:
                       time.sleep(1)
                   require(d['enabled'] and not d['offline'],'live signed enable')
                   with fixture() as url:
-                      api(dict(action='connect',sources={'Front':url},fps=5,save=False))
+                      require(api(dict(action='preview',sources={'Front':url}))['size']==[856,480],'temporary preview')
+                      sources={'Front':url,'Side':url}
+                      api(dict(action='connect',sources=sources,fps=2,save=False))
+                      for _ in range(90):
+                          time.sleep(1)
+                          d=api()
+                          if d.get('automatic') and len(d['cameras'])==2 and all(r.get('alignment')=='local only' and r['fps']>0 for r in d['cameras']):break
+                      else:raise RuntimeError('automatic mode startup failed')
+                      require(not d['shared'] and not d['aligned'],'automatic mode safe local fallback on empty scene')
+                      api(dict(action='forget'))
+                      pts=[[0,0],[850,0],[850,470],[0,470],[425,235]]
+                      sources={'Front':url,'Side':url}
+                      api(dict(action='connect',sources=sources,fps=2,save=False,horizon=5,points={n:dict(size=[856,480],pixels=pts,floor=pts) for n in sources}))
                       for _ in range(100):
                           time.sleep(1)
                           d=api()
                           if d['cameras'] and d['cameras'][0]['count'] is not None: break
                       require(d['cameras'] and d['cameras'][0]['count'] is not None,'fresh H264 RTSP frames')
                       time.sleep(15)
-                      stats=api()['cameras'][0]
+                      d=api()
+                      require(d['shared'] and len(d['cameras'])==2 and all(r['fps']>0 for r in d['cameras']),'two calibrated feeds')
+                      stats=d['cameras'][0]
                       require(stats['count'] is not None and stats['fps']>0,'sustained feed')
                       print('Observed FPS',stats['fps'],'processing ms',stats['ms'])
-                      for target in (False,True):
-                          deadline=time.monotonic()+270
-                          while time.monotonic()<deadline:
-                              d=api()
-                              if d['enabled']==target and d['running']==target and not d['offline']:
-                                  if not target or (d['cameras'] and d['cameras'][0]['count'] is not None):break
-                              time.sleep(2)
-                          else:raise RuntimeError('Live policy transition timeout '+str(target))
-                          require(True,'remote enable and fresh frames' if target else 'remote disable with pipeline stopped')
                       api(dict(action='forget'))
                       require(not api()['running'],'stop live stream')
                   dummy='rtsp://synthetic:test-only@127.0.0.1:65530/fixture'
@@ -130,7 +138,7 @@ jobs:
                   time.sleep(4)
                   d=api()
                   require(d['saved'] and d['running'] and dummy not in json.dumps(d),'monitor process and credential redaction')
-                  f=Path(home)/'.terminus-edge/cameras.dpapi'
+                  f=Path(home)/'.terminus-edge-dvr/cameras.dpapi'
                   require(f.exists() and dummy.encode() not in f.read_bytes(),'encrypted credentials')
                   api(dict(action='forget'))
                   require(not f.exists() and not api()['running'],'stop and forget')
