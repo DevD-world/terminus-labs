@@ -15,10 +15,18 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $uri = "$env:ACTIONS_ID_TOKEN_REQUEST_URL&audience=terminus-edge-windows-qa"
-          $jwt = (Invoke-RestMethod -Uri $uri -Headers @{Authorization="Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN"}).value
-          Write-Output "::add-mask::$jwt"
-          $ProgressPreference = 'SilentlyContinue'
-          Invoke-WebRequest -Uri 'https://album-southwest-unnecessary-implications.trycloudflare.com/package' -Headers @{Authorization="Bearer $jwt"} -OutFile 'Terminus-Edge-Windows-x64.zip' -MaximumRetryCount 2 -RetryIntervalSec 8 -MaximumRedirection 0
+          $env:QA_URL=$uri
+          0..11 | ForEach-Object -Parallel {
+              $ErrorActionPreference='Stop'
+              for ($i=0;$i -lt 3;$i++) {
+                  $jwt=(Invoke-RestMethod -Uri $env:QA_URL -Headers @{Authorization="Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN"}).value
+                  Write-Output "::add-mask::$jwt"
+                  curl.exe -fsS --max-time 190 -H "Authorization: Bearer $jwt" "https://album-southwest-unnecessary-implications.trycloudflare.com/package/$_" -o "part$_"
+                  if ($LASTEXITCODE -eq 0) {break}
+              }
+              if ($LASTEXITCODE) {throw 'Part transfer failed'}
+          } -ThrottleLimit 3
+          python -c "from pathlib import Path; f=open('Terminus-Edge-Windows-x64.zip','wb'); [f.write(Path('part'+str(i)).read_bytes()) for i in range(12)]; f.close()"
           if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne 'bf8db1581ec3a0fe7fc94a76a203cec7fbb37023b4d4be903b48a3ec840767ac') {throw 'SHA mismatch'}
           Write-Output 'PASS exact ZIP hash'
           'bf8db1581ec3a0fe7fc94a76a203cec7fbb37023b4d4be903b48a3ec840767ac' | Set-Content Terminus-Edge-Windows-x64.sha256
@@ -31,7 +39,7 @@ jobs:
           python -m pip install playwright==1.55.0
           @'
           import os,pathlib
-          from playwright.sync_api import sync_playwright
+          from playwright.sync_api import sync_playwright,expect
           errors=[]
           with sync_playwright() as pw:
               browser=pw.chromium.launch(channel='msedge',headless=True)
@@ -52,7 +60,8 @@ jobs:
               page.select_option('#group','0')
               page.wait_for_function("document.querySelectorAll('#list article').length===16")
               page.locator('#list article.online').first.click()
-              page.wait_for_function("document.querySelector('#mainImage').naturalWidth>0")
+              page.wait_for_selector('#mainImage')
+              assert page.locator('#mainImage').evaluate('(img)=>img.naturalWidth')>0
               print('PASS Studio themes grid and focus',flush=True)
               page.click('#ask')
               page.fill('#reply','Summarize current activity briefly')
