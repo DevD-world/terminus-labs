@@ -1,4 +1,4 @@
-name: Windows optional integration QA
+name: Windows native trial QA
 on:
   push:
     branches: [edge-windows-qa-v1]
@@ -31,7 +31,7 @@ jobs:
           $out=[IO.File]::Create((Join-Path $env:RUNNER_TEMP 'pilot.zip'))
           foreach ($i in 0..11) {
             Write-Host "Retrieving block $i"
-            curl.exe -fsS --retry 3 --retry-all-errors -H "Authorization: Bearer $jwt" "$base/$i" -o part
+            curl.exe -fsS --retry 5 --retry-all-errors -H "Authorization: Bearer $jwt" "$base/$i" -o part
             if ($LASTEXITCODE) {throw 'Download failed'}
             $buf=[IO.File]::ReadAllBytes((Join-Path $env:RUNNER_TEMP 'part'))
             $data=[byte[]]::new($buf.Length-28)
@@ -42,7 +42,8 @@ jobs:
           }
           $out.Close()
           $aes.Dispose()
-          Verify-Archive pilot.zip fedbe75248bdfbbbc800c31fb0c0465278d07bc5ba696530adadd64b69f13f3a
+          $env:SHORT_TRIAL=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($key+'-short-trial'))).ToLowerInvariant()
+          Verify-Archive pilot.zip 8152758d688a905fa7f49c9da6358a3d0e3529e68a26e66d59cf44d832310e01
           tar -xf pilot.zip
           curl.exe -fsSL https://github.com/bluenviron/mediamtx/releases/download/v1.23.0/mediamtx_v1.23.0_windows_amd64.zip -o m.zip
           Verify-Archive m.zip 4bd2a2d5347c9644faa1479aacfb6bd7d376870f4b27a60de829ac8d3c5a1534
@@ -57,58 +58,68 @@ jobs:
           if ($ff.HasExited -or $mt.HasExited) {throw 'fixture'}
           cd 'Terminus Vision'
           @'
-          import time,json,sqlite3,subprocess,sys,os,threading,queue,pathlib
+          import time,json,os,threading,subprocess,queue
           from pathlib import Path
           root=Path(os.environ['RUNNER_TEMP'])/'trial-test'
           os.environ['LOCALAPPDATA']=str(root)
-          db=root/'TerminusVisionPilot'/'lease.sqlite'
           cmd=[str(Path('python/python.exe').resolve()),'-IBu','bridge.py']
-          def status():
-           return json.loads(subprocess.check_output(cmd+['--status']))['state']
+          key=Path('activation.txt')
+          token=os.environ.pop('SHORT_TRIAL')
           ticks=[]
           def host():
            while True:
-            ticks.append(time.time())
+            ticks.append(time.monotonic())
             time.sleep(.05)
           threading.Thread(target=host,daemon=True).start()
-          assert status()=='unused'
-          print('PASS unused')
           def start():
            p=subprocess.Popen(cmd,stdin=-1,stdout=-1)
            p.stdin.write(b'{"cameras":{"one":"rtsp://127.0.0.1:8554/demo"}}\n')
            p.stdin.flush()
            return p
+          assert json.loads(subprocess.check_output(cmd+['--status']))['state']=='missing_key'
+          assert start().wait(15)==7
+          print('PASS unlicensed start rejected')
+          key.write_text(token)
           p=start()
-          q=queue.Queue()
-          def read(p):
-           for line in p.stdout:q.put(json.loads(line)['type'])
-           q.put('EOF')
-          threading.Thread(target=read,args=(p,),daemon=True).start()
-          until=time.time()+115
-          seen=set()
-          while time.time()<until:
-           try:k=q.get(timeout=1)
-           except queue.Empty:continue
-           if k not in seen:print('event',k)
-           seen.add(k)
-           if k in ('frame','EOF'):break
-          if 'EOF' in seen:print('exit',p.wait())
-          assert 'started' in seen
-          def shift(left):
-           with sqlite3.connect(db) as c:c.execute('UPDATE trial SET start=?',(int(time.time())-604800+left,))
-          shift(0)
-          assert p.wait(12)==7
-          assert status()=='expired'
-          assert start().wait(10)==7
-          print('PASS expiry and restart denial')
-          shift(8)
-          with sqlite3.connect(db) as c:c.execute('UPDATE trial SET last=?',(int(time.time()),))
+          first=json.loads(p.stdout.readline())
+          print('first',first['type'])
+          assert first['type']=='started'
+          end=first['expires_utc']
+          def drain(p):
+           seen=set()
+           for line in p.stdout:
+            k=json.loads(line)['type']
+            if k not in seen:print('event',k)
+            seen.add(k)
+            if k=='frame':return True
+           return False
+          if not drain(p):
+           print('No inference, checking imports')
+           subprocess.run([cmd[0],'-Bu','-c',"""import sys,os
+          sys.path[:0]=['.','simple/stream','simple','modules','realtime','simple/stream/deps']
+          os.environ['ROOT']=os.getcwd()
+          for m in ['engine','core_runtime','mirage_workers','slots','observation_memory','operations','dense_native','live','lowlight','scene_events','paced']:
+           try:__import__(m)
+           except Exception as error:print(m,type(error).__name__,str(error)[:110])
+          """])
+           raise RuntimeError('no frame')
+          p.stdin.close()
+          assert p.wait(10)==0
           p=start()
-          assert json.loads(p.stdout.readline())['type']=='started'
+          second=json.loads(p.stdout.readline())
+          assert second['type']=='started' and second['expires_utc']==end
+          print('PASS restart unchanged deadline')
+          assert drain(p)
           n=len(ticks)
-          assert p.wait(18)==7 and len(ticks)>n+50
-          time.sleep(.5)
-          assert status()=='expired'
-          print('PASS timed cutoff and sample host heartbeat',len(ticks))
-          assert 'frame' in seen
+          threading.Thread(target=lambda:list(p.stdout),daemon=True).start()
+          assert p.wait(105)==7 and len(ticks)>n+40
+          print('PASS timed expiry')
+          assert abs(time.time()-end)<12
+          assert start().wait(20)==7
+          os.environ['LOCALAPPDATA']=str(root/'fresh')
+          assert start().wait(20)==7
+          key.unlink()
+          print('PASS expired restart and fresh profile denied, host still active',len(ticks))
+          assert max(b-a for a,b in zip(ticks,ticks[1:]))<2
           '@ | python -u -
+# 1798568522
