@@ -1,4 +1,4 @@
-name: Windows 109 private package verification
+name: Windows 109 signed update and per-site control
 on:
   push:
     branches: [edge-windows-qa-v1]
@@ -62,25 +62,48 @@ jobs:
                   addr,key=(state/'session.url').read_text().split('/#')
                   def api(action=None):
                       req=urllib.request.Request(addr+('/action' if action else '/status'),data=json.dumps(action).encode() if action else None,headers={'Origin':addr,'X-Edge':key})
-                      with urllib.request.urlopen(req,timeout=12) as r:return json.load(r)
+                      with urllib.request.urlopen(req,timeout=85) as r:return json.load(r)
                   status=api()
                   channel=api(dict(action='service'))
                   print('State',status['enabled'],channel['status'],channel['build'],flush=True)
                   assert status['enabled']==active and channel['build']==109
                   if active:
                       assert channel['status']=='Connected'
-                      assert api(dict(action='report',text='Windows synthetic check'))['ticket']
+                      assert api(dict(action='report',text='Win test 1798530960'))['ticket']
                       assert api(dict(action='ask',text='Improve FPS'))['answer']
                       print('PASS paired channel, report and local help',flush=True)
                   else:
                       assert not status['cameras']
                       print('PASS default locked state',flush=True)
+                      for desired in (False,True):
+                          for i in range(50):
+                              api(dict(action='refresh'))
+                              if api()['enabled']==desired:break
+                              time.sleep(2)
+                          else:raise AssertionError('policy timeout')
+                          print('PASS live operator toggle',desired,flush=True)
+                          if not desired:
+                              try:api(dict(action='ask',text='Improve FPS'))
+                              except urllib.error.HTTPError as e:assert e.code==403
+                              else:raise AssertionError('help not locked')
+                      for i in range(20):
+                          if api(dict(action='refresh'))['offer']:break
+                          time.sleep(1)
+                      api(dict(action='install',build=1798530960))
+                      for i in range(75):
+                          time.sleep(1)
+                          try:
+                              if api(dict(action='service'))['build']==1798530960 and api()['enabled'] and json.loads(Path('active.json').read_text())=='slot-a':break
+                          except Exception:pass
+                      else:raise AssertionError('update activation timeout')
+                      print('PASS isolated signed Windows release download and slot activation',flush=True)
               finally:
                   subprocess.run(['taskkill','/F','/T','/PID',str(proc.pid)],capture_output=True)
                   proc.wait(timeout=15)
           test(False)
           shutil.copyfile('isolated.json','fleet.json')
           shutil.copyfile('qa.json','pair.json')
+          Path("trusted").write_text("terminus ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJBBlvHI5uOeSWGUAu6/StOJTH0W0LlAb7TjcD0XsbZT\n",encoding="ascii")
           test(True)
           '@ | Set-Content verify.py
           .\python\python.exe -IBu verify.py
