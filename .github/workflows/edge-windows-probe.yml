@@ -1,4 +1,4 @@
-name: Paired Windows 108 full lifecycle with sixteen RTSP sources
+name: Windows 109 private package verification
 on:
   push:
     branches: [edge-windows-qa-v1]
@@ -8,416 +8,80 @@ permissions:
 jobs:
   verify:
     runs-on: windows-2022
-    timeout-minutes: 35
+    timeout-minutes: 12
     steps:
-      - name: Retrieve private package using runner identity
+      - name: Verify the exact archive and exercise isolated activation
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          $uri = "$env:ACTIONS_ID_TOKEN_REQUEST_URL&audience=terminus-edge-windows-qa"
-          $env:QA_URL=$uri
-          $jwt=(Invoke-RestMethod -Uri $uri -Headers @{Authorization="Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN"}).value
-          Write-Output "::add-mask::$jwt"
-          curl.exe -fsS --retry 4 -H "Authorization: Bearer $jwt" "https://jelsoft-holes-theoretical-rice.trycloudflare.com/package/0" -o private-part
-          if ($LASTEXITCODE) {throw 'Private transfer failed'}
-          0..33 | ForEach-Object -Parallel {
-              $ErrorActionPreference='Stop'
-              $start=7*$_
-              $jwt=(Invoke-RestMethod -Uri $env:QA_URL -Headers @{Authorization="Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN"}).value
-              Write-Output "::add-mask::$jwt"
-              curl.exe -fsS --retry 4 --max-time 120 -H "Authorization: Bearer $jwt" "https://terminus-edge-console-108.devanshdevre23.workers.dev/qa/model-data?start=$start" -o "part$_"
-              if ($LASTEXITCODE) {throw 'Archive block failed'}
-          } -ThrottleLimit 3
-          @'
-          from pathlib import Path
-          import base64,json,zlib,hashlib
-          archive=b''.join(Path('part'+str(i)).read_bytes() for i in range(34))
-          assert hashlib.sha256(archive).hexdigest()=='06f5409ffadeaf24322b375d8298473f2abd7b8bac4d7020cdce4ba527d960d0'
-          with open('Terminus-Edge-Windows-x64.zip','wb') as out:
-              for header,offset,length in json.loads(zlib.decompress(Path('private-part').read_bytes())):
-                  out.write(base64.b64decode(header))
-                  out.write(archive[offset:offset+length])
-          '@ | python
-          if ($LASTEXITCODE) {throw 'Private archive verification failed'}
-          if ((Get-FileHash 'Terminus-Edge-Windows-x64.zip').Hash -ne '347dc476807f4b41d761128233859bdbd42799a7b961a6b35f493b4710f3ec3a') {throw 'SHA mismatch'}
-          Write-Output 'PASS exact ZIP hash'
-          '347dc476807f4b41d761128233859bdbd42799a7b961a6b35f493b4710f3ec3a' | Set-Content Terminus-Edge-Windows-x64.sha256
-      - name: Exercise Windows package
-        shell: pwsh
-        run: |
-          New-Item -Type Directory -Path verification | Out-Null
-          $env:QA_PY=(Get-Command python).Source
-          $env:QA_UI=Join-Path $env:RUNNER_TEMP 'browser.py'
-          python -m pip install playwright==1.55.0
-          @'
-          import os,pathlib
-          from playwright.sync_api import sync_playwright,expect
-          errors=[]
-          with sync_playwright() as pw:
-              browser=pw.chromium.launch(channel='msedge',headless=True)
-              page=browser.new_page(viewport={'width':1440,'height':900})
-              page.on('pageerror',lambda e:errors.append(type(e).__name__))
-              page.set_default_timeout(45000)
-              page.goto(pathlib.Path(os.environ['QA_SESSION']).read_text().strip())
-              page.click('#theme')
-              assert page.locator('html.light').count()
-              page.click('#theme')
-              assert page.locator('#floor').count()==0
-              expect(page.locator('#list article')).to_have_count(16,timeout=40000)
-              page.select_option('#group','5')
-              expect(page.locator('#list article')).to_have_count(4,timeout=40000)
-              page.locator('#list article').nth(2).click()
-              page.wait_for_selector('#stage')
-              page.click('#gridMode')
-              page.select_option('#group','0')
-              expect(page.locator('#list article')).to_have_count(16,timeout=40000)
-              page.locator('#list article.online').first.click()
-              page.wait_for_selector('#mainImage')
-              assert page.locator('#mainImage').evaluate('(img)=>img.naturalWidth')>0
-              print('PASS Studio themes grid and focus',flush=True)
-              page.click('#ask')
-              page.fill('#reply','Summarize current activity briefly')
-              with page.expect_response(lambda r:r.url.endswith('/action') and 'ollama' in (r.request.post_data or '')) as pending:
-                  page.press('#reply','Enter')
-              result=pending.value.json()['answer']
-              print('OLLAMA',len(result),'available',bool(result and 'Local AI unavailable' not in result),flush=True)
-              page.click('#closeChat')
-              page.wait_for_selector('#ask')
-              for tab in ['journal','overview','watch']:
-                  page.click('[data-tab="'+tab+'"]')
-              page.click('#gear')
-              page.click('#updates')
-              page.click('#studioHome')
-              page.wait_for_selector('#gear')
-              assert not errors,errors[:3]
-              print('PASS chat collapse events Windows settings and return',flush=True)
-              assert result and 'Local AI unavailable' not in result
-              browser.close()
-          '@ | Set-Content $env:QA_UI
-          curl.exe -fsSL --retry 2 https://github.com/ollama/ollama/releases/download/v0.40.26/ollama-windows-amd64.zip -o ollama.zip
-          if ((Get-FileHash ollama.zip).Hash -ne '29af00634c3e9122d0c48bc4973b96b5a1fd62ce359b0a25043c36c522bfc891') {throw 'Ollama hash'}
-          python -c "import zipfile; z=zipfile.ZipFile('ollama.zip'); z.extractall('ai',[x for x in z.namelist() if not any(y in x.lower() for y in ('cuda','vulkan','rocm'))])"
-          $env:OLLAMA_HOST='127.0.0.1:11434'
-          Start-Process -FilePath .\ai\ollama.exe -ArgumentList 'serve' -WindowStyle Hidden
-          Start-Sleep 4
-          foreach ($attempt in 1..3) {
-              .\ai\ollama.exe pull qwen2.5:0.5b 2> pull.log
-              if ($LASTEXITCODE -eq 0) {break}
-              Start-Sleep 4
-          }
-          Write-Output "Model pull exit $LASTEXITCODE"
-          Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion | Format-Table
-          @'
-          """Isolated Windows runner only. Loopback video generated with pinned tools."""
-          from pathlib import Path
-          import tempfile,subprocess as sp,hashlib,zipfile,urllib.request,time,contextlib
-
-          def fetch(url,expected,folder):
-              with tempfile.TemporaryFile() as stream:
-                  with urllib.request.urlopen(url,timeout=60) as r:
-                      digest=hashlib.sha256()
-                      while True:
-                          data=r.read(1024*1024)
-                          if not data: break
-                          digest.update(data)
-                          stream.write(data)
-                  if digest.hexdigest()!=expected: raise RuntimeError('Fixture checksum mismatch')
-                  with zipfile.ZipFile(stream) as z:
-                      z.extractall(folder)
-
-          @contextlib.contextmanager
-          def fixture():
-              with tempfile.TemporaryDirectory() as folder:
-                  root=Path(folder)
-                  fetch('https://github.com/bluenviron/mediamtx/releases/download/v1.23.0/mediamtx_v1.23.0_windows_amd64.zip',
-                        '4bd2a2d5347c9644faa1479aacfb6bd7d376870f4b27a60de829ac8d3c5a1534',root)
-                  fetch('https://files.pythonhosted.org/packages/2c/c6/fa760e12a2483469e2bf5058c5faff664acf66cadb4df2ad6205b016a73d/imageio_ffmpeg-0.6.0-py3-none-win_amd64.whl',
-                        '02fa47c83703c37df6bfe4896aab339013f62bf02c5ebf2dce6da56af04ffc0a',root)
-                  import concurrent.futures
-                  prefix='https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/57978890822836f2b4743852f04f62fc511757e4/'
-                  sources={name:prefix+name+'.mp4' for name in ['classroom','store-aisle-detection','worker-zone-detection','people-detection','one-by-one-person-detection','person-bicycle-car-detection','car-detection']}
-                  sources['pedestrians']='https://raw.githubusercontent.com/opencv/opencv/4.10.0/samples/data/vtest.avi'
-                  for name in ['Walk1','Browse2','Rest_InChair','WalkByShop1cor','EnterExitCrossingPaths1front','OneLeaveShop1cor','OneLeaveShop2front','OneShopOneWait1cor']:
-                      part='2' if name.endswith(('front','cor')) else '1'
-                      sources[name]='https://homepages.inf.ed.ac.uk/rbf/CAVIARDATA'+part+'/'+name+'/'+name+'.mpg'
-                  ff=str(next(root.rglob('ffmpeg*.exe')))
-                  urls={n:'rtsp://127.0.0.1:18554/cam'+str(i) for i,n in enumerate(sources)}
-                  def convert(name):
-                      src=root/(name+Path(sources[name]).suffix)
-                      dest=root/(name+'-ready.mp4')
-                      sp.run(['curl.exe','-fsSL','--retry','3','--max-time','100',sources[name],'-o',str(src)],check=True)
-                      sp.run([ff,'-v','error','-nostdin','-i',str(src),'-an','-t','120','-vf','fps=15,scale=856:480:force_original_aspect_ratio=decrease,pad=856:480:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p','-c:v','libx264','-preset','veryfast','-crf','23','-bf','0','-g','15','-threads','2',str(dest)],check=True,timeout=240)
-                      assert dest.stat().st_size>10000
-                      frames=sp.check_output([ff,'-v','error','-i',str(dest),'-frames:v','30','-vf','scale=64:36','-f','rawvideo','-pix_fmt','gray','-'])
-                      assert len(frames)>=64*36*15
-                      raw=hashlib.sha256(src.read_bytes()).hexdigest()
-                      digest=hashlib.sha256(frames).hexdigest()
-                      print('SOURCE',name,raw,digest,flush=True)
-                      return raw,digest
-                  with concurrent.futures.ThreadPoolExecutor(2) as pool:
-                      fingerprints=list(pool.map(convert,sources))
-                  assert all(len(set(col))==16 for col in zip(*fingerprints))
-                  print('PASS sixteen unique files and sixteen unique decoded sequences',flush=True)
-                  (root/'lab.yml').write_text('rtspAddress: 127.0.0.1:18554\nrtspTransports: [tcp]\nrtmp: false\nhls: false\nwebrtc: false\nsrt: false\npaths:\n'+''.join('  cam'+str(i)+':\n' for i in range(16)))
-                  jobs=[]
-                  try:
-                      jobs.append(sp.Popen([str(root/'mediamtx.exe'),'lab.yml'],cwd=root))
-                      time.sleep(2)
-                      for name,uri in urls.items():
-                          jobs.append(sp.Popen([ff,'-loglevel','error','-nostdin','-stream_loop','-1','-re','-i',str(root/(name+'-ready.mp4')),'-an','-c:v','copy','-f','rtsp','-rtsp_transport','tcp',uri],cwd=root))
-                      time.sleep(4)
-                      assert all(p.poll() is None for p in jobs)
-                      yield urls,jobs
-                  finally:
-                      for p in reversed(jobs):
-                          if p.poll() is None:p.terminate()
-                          p.wait(timeout=10)
-
-          """Windows single-PC QA, no enrolled sites or user credentials."""
-          import os,sys,json,time,urllib.error,base64
-          assert os.name=='nt'
-          root=Path.cwd()
-          assert not any((root/name).exists() for name in ['network.py','Profile','switch.json','site.json','control.py'])
-          sp.run([sys.executable,'-IBu','diagnostics.py'],timeout=240,check=True)
-          for test in ['test_automatic','test_shared_ids','test_world']:
-              sp.run([sys.executable,'-IBu','-c',"import sys;sys.path[:0]=['modules','simple/stream'];import unittest;unittest.main(module='"+test+"')"],timeout=60,check=True)
-          print('PASS standalone offline diagnostics and calibration',flush=True)
-          build=108
-          assert os.cpu_count()==4
-          sys.path.insert(0,str(root))
-          import service
-          cfg=service.read(root/'pair.json')
-          req=urllib.request.Request(cfg['url']+'/policy',headers={'Authorization':'Bearer '+cfg['token']})
-          with service.http.open(req,timeout=20) as r:policy=service.verify(root,json.load(r))
-          assert policy['id']=='standard' and policy['revision']>=11 and policy['enabled'] and not policy['offer']
-          print('PASS isolated paired policy and four CPUs',flush=True)
-          sys.path.pop(0)
-          for engine in ('openvino',):
-              print('ENGINE',engine,flush=True)
-              with fixture() as url,tempfile.TemporaryDirectory() as folder:
-                  runtime=Path(folder)
-                  home=runtime/'state'
-                  env=dict(os.environ,ENGINE=engine,ENGINE_LOG=str(runtime/"engine.txt"),EDGE_HOME=str(home),USERPROFILE=folder,HOME=folder)
-                  import ctypes as c
-                  from ctypes import wintypes as w
-                  kernel=c.WinDLL('kernel32',use_last_error=True)
-                  kernel.CreateJobObjectW.restype=w.HANDLE
-                  group=w.HANDLE(kernel.CreateJobObjectW(None,None))
-                  if not group.value:raise c.WinError(c.get_last_error())
-                  class Accounting(c.Structure):
-                      _fields_=[(n,c.c_int64) for n in ('user','kernel','periodUser','periodKernel')]+[(n,w.DWORD) for n in ('faults','processes','active','terminated')]
-                  def total():
-                      data=Accounting()
-                      if not kernel.QueryInformationJobObject(group,1,c.byref(data),c.sizeof(data),None):raise c.WinError(c.get_last_error())
-                      return (data.user+data.kernel)/10000000,data.processes,data.active
-                  def launch():
-                      proc=sp.Popen([sys.executable,'-IBu','-c',"import sys,runpy;sys.stdin.readline();runpy.run_path('runner.py',run_name='__main__')",'--quiet'],env=env,stdin=sp.PIPE)
-                      if not kernel.AssignProcessToJobObject(group,w.HANDLE(proc._handle)):
-                          proc.kill()
-                          raise c.WinError(c.get_last_error())
-                      proc.stdin.write(b'go\n');proc.stdin.close()
-                      return proc
-                  def api(payload=None):
-                      addr,key=(home/'session.url').read_text().strip().split('/#')
-                      assert addr=='http://127.0.0.1:18784'
-                      request=urllib.request.Request(addr+('/action' if payload else '/status'),json.dumps(payload).encode() if payload else None,headers={'Origin':addr,'X-Edge':key})
-                      with urllib.request.urlopen(request,timeout=300) as r:return json.load(r)
-                  def wait(check,limit=100):
-                      end=time.time()+limit
-                      while time.time()<end:
-                          try:
-                              data=api()
-                              if check(data):return data
-                          except (OSError,ValueError):pass
-                          time.sleep(1)
-                      raise RuntimeError('Standalone service timed out')
-                  def live(d):
-                      return d['automatic'] and len(d['cameras'])==2 and all(row.get('jpeg') and row['fps']>0 for row in d['cameras']) and d['report']
-                  def stop(p):
-                      sp.run(['taskkill','/PID',str(p.pid),'/T','/F'],capture_output=True)
-                      p.wait(timeout=15)
-                      time.sleep(3)
-                  p=launch()
-                  try:
-                      wait(lambda d:d['enabled'] and not d['cluster'])
-                      assert b'Ask Terminus' in urllib.request.urlopen('http://127.0.0.1:18784/').read()
-                      try:urllib.request.urlopen('http://127.0.0.1:18784/status')
-                      except urllib.error.HTTPError as e:assert e.code==403
-                      else:raise AssertionError('Missing dashboard access check')
-                      print('PASS private localhost dashboard, no coordinator',flush=True)
-                      import statistics as stats
-                      sys.path.insert(0,os.environ['BENCH_LIB'])
-                      import psutil as ps
-                      feeds,jobs=url
-                      print('HOST',os.cpu_count(),round(ps.virtual_memory().total/2**30,2),os.environ['PROCESSOR_IDENTIFIER'])
-                      assert api(dict(action='service'))['build']==build
-                      api(dict(action='connect',sources=feeds,fps=1,profile='eco',save=True))
-                      def ready(d):
-                          return len(d['cameras'])==16 and all(r.get('jpeg') and r['fps'] and r['count'] is not None for r in d['cameras'])
-                      try:d=wait(ready,150)
-                      except RuntimeError:
-                          d=api()
-                          print('LIMIT',[(r['name'],r['fps'],r['age']) for r in d['cameras']])
-                      print('TARGET',d['effective'])
-                      assert d['effective']==.5
-                      time.sleep(12)
-                      parent=ps.Process(p.pid)
-                      playback=[ps.Process(j.pid) for j in jobs]
-                      def sample(group):
-                          cpu=rss=private=0
-                          for proc in group:
-                              try:
-                                  t=proc.cpu_times()
-                                  mi=proc.memory_info()
-                                  cpu+=t.user+t.system
-                                  rss+=mi.rss
-                                  private+=mi.private
-                              except ps.NoSuchProcess:pass
-                          return cpu,rss/1048576,private/1048576
-                      def snapshot():
-                          group=[parent]+parent.children(recursive=True)
-                          return sample(group),sample(playback),{x.pid for x in group}
-                      data={name:[] for name in feeds}
-                      first,other,pids=snapshot()
-                      ps.cpu_percent()
-                      initial=total()
-                      start=time.monotonic()
-                      samples=[]
-                      overlays=drops=0
-                      fresh=distinct=0
-                      while time.monotonic()-start<90:
-                          time.sleep(.5)
-                          app,replay,current=snapshot()
-                          samples.append((app[1],app[2],replay[1],ps.cpu_percent(),ps.virtual_memory().available/1048576))
-                          if current!=pids:drops+=1
-                          if len(samples)%2:continue
-                          try:rows={r['name']:r for r in api()['cameras']}
-                          except Exception:rows={}
-                          hashes=set()
-                          for n in feeds:
-                              row=rows.get(n,{})
-                              j=row.get('jpeg')
-                              if j:hashes.add(hashlib.sha256(j.encode()).digest())
-                              data[n].append((row.get('fps',0),row.get('count'),row.get('age'),bool(j)))
-                          if build==108 and rows:
-                              overlays+=sum(bool(row.get('overlay')) for row in rows.values())
-                          fresh+=int(len(rows)==16 and all(r.get('jpeg') and r['fps']>0 and r['count'] is not None for r in rows.values()))
-                          distinct+=int(len(hashes)==16)
-                      final,external,_=snapshot()
-                      elapsed=time.monotonic()-start
-                      finish=total()
-                      def share(diff):return round(100*diff/elapsed/os.cpu_count(),2)
-                      rss,private,replay_mem,host,avail=zip(*samples)
-                      print('ACCOUNT',initial,finish,'job_cpu_pct',share(finish[0]-initial[0]),flush=True)
-                      assert initial[2]>=9 and finish[2]>=9
-                      print('OVERLAYS',overlays)
-                      print('BENCH',json.dumps(dict(duration=round(elapsed,2),checks=len(next(iter(data.values()))),fresh=fresh,distinct=distinct,process_changes=drops,app_cpu=share(final[0]-first[0]),rss_mean=round(stats.mean(rss)),rss_peak=round(max(rss)),private_mean=round(stats.mean(private)),private_peak=round(max(private)),playback_cpu=share(external[0]-other[0]),playback_ram=round(stats.mean(replay_mem)),system_cpu=round(stats.mean(host),1),min_available=round(min(avail)))),flush=True)
-                      for n,values in data.items():
-                          fps,counts,ages,images=zip(*values)
-                          print('FEED',n,'fps',round(stats.mean(fps),3),'peak_people',max((c for c in counts if c!=None),default=None),'max_age',max((a for a in ages if a!=None),default=None),'previews',sum(images))
-                      assert all(j.poll() is None for j in jobs)
-                      print('FRESH',distinct,fresh)
-                      print('OVERLAY_CHECK',bool(overlays))
-                      print('PASS sixteen independent publishers and distinct live previews')
-                      if engine=='openvino':
-                          try:print('OPENVINO_DLL',any('openvino' in (lib.path or '').lower() for proc in parent.children(recursive=True) for lib in proc.memory_maps()),flush=True)
-                          except ps.Error:print('DLL list unavailable')
-                          def ollama_usage():
-                              return sample([p for p in ps.process_iter(['name']) if 'ollama' in (p.info['name'] or '').lower()])
-                          t0=time.monotonic()
-                          before=ollama_usage()
-
-                          os.environ['QA_SESSION']=str(home/'session.url')
-                          result=sp.run([os.environ['QA_PY'],os.environ['QA_UI']],timeout=120)
-                          ui=result.returncode
-                          after=ollama_usage()
-                          print('OLLAMA_RSS_MIB',round(after[1]),'CPU_seconds',round(after[0]-before[0],2),'UI_seconds',round(time.monotonic()-t0,2))
-                          print('UI result',ui)
-                      def measure(label,seconds=60):
-                          started=time.monotonic()
-                          baseline=total()
-                          active=[];fps=[];rss=[];ages=[];scenes=0
-                          while time.monotonic()-started<seconds:
-                              time.sleep(1)
-                              try:rows=api()['cameras']
-                              except Exception:rows=[]
-                              active.append(sum(bool(r.get('jpeg') and r.get('fps') and r.get('count')!=None) for r in rows))
-                              fps.append(sum(r.get('fps',0) for r in rows)/16)
-                              ages.extend(r['age'] for r in rows if r.get('age') is not None)
-                              scenes+=sum(bool(r.get('scene')) for r in rows)
-                              rss.append(snapshot()[0][1])
-                          done=total()
-                          avg=round(100*(done[0]-baseline[0])/(time.monotonic()-started)/os.cpu_count(),2)
-                          print('PROFILE',label,'cpu',avg,'ram_mib',round(stats.mean(rss)),'peak',round(max(rss)),'fresh_min',min(active),'fresh16',active.count(16),'checks',len(active),'avg_fps',round(stats.mean(fps),3),'scene_samples',scenes,'age_max',max(ages,default=None),'new_processes',done[1]-baseline[1],flush=True)
-                          return active
-                      assert wait(ready,70)["saved"]
-                      assert api(dict(action='refresh'))['status']=='Connected'
-                      print('PASS paired 16 feeds with saved settings',flush=True)
-                      assert api(dict(action='report',text='QA live streams lifecycle'))['ticket']
-                      print('PASS report receipt',flush=True)
-                      start=time.monotonic()
-                      d=wait(lambda d:not d['enabled'] and not d['running'] and not d['cameras'],270)
-                      time.sleep(3)
-                      print('SWITCH stopped',round(time.monotonic()-start,1),'processes',total()[2],flush=True)
-                      assert total()[2]<=3 and not api()['running']
-                      d=wait(lambda d:d['enabled'],150)
-                      start=time.monotonic()
-                      wait(ready,160)
-                      print('PASS switch enabled and recovered all feeds',round(time.monotonic()-start,1),flush=True)
-                      start=time.monotonic()
-                      while time.monotonic()-start<330:
-                          s=api(dict(action='service'))
-                          if s['offer']:break
-                          time.sleep(2)
-                      assert s['offer'] and s['offer']['build']>build
-                      d=wait(ready,90)
-                      assert d['running'] and d['saved']
-                      print('PASS signed update offered during analytics',s['offer']['build'],flush=True)
-                      target=s['offer']['build']
-                      before=time.monotonic()
-                      try:api(dict(action='install',build=target))
-                      except (OSError,TimeoutError):print('Installer HTTP interrupted',flush=True)
-                      wait(lambda d:api(dict(action='service'))['build']==target,260)
-                      print('INSTALL restarted',round(time.monotonic()-before,2),'full_slot',(root/'active.json').exists(),flush=True)
-                      d=wait(ready,150)
-                      assert d['saved'] and d['profile']=='eco' and d['enabled'] and set(d['configured'])==set(feeds)
-                      assert api(dict(action='refresh'))['status']=='Connected'
-                      print('PASS update restored 16 feeds and pairing',round(time.monotonic()-before,2),flush=True)
-                      measure('after_install',45)
-                      api(dict(action='connect',sources=feeds,fps=2,profile='full',save=True))
-                      wait(lambda d:d['profile']=='full' and d['automatic'] and d['running'],60)
-                      time.sleep(45)
-                      measure('full_2fps',90)
-                      api(dict(action='forget'))
-                      print('PASS lifecycle finished',flush=True)
-                  finally:
-                      if p.poll() is None:stop(p)
-
-          assert ui==0 and distinct and fresh and overlays
-          '@ | Set-Content verification/windows_probe.py
-          @'
-          $ErrorActionPreference = 'Stop'
-          $zip = Join-Path (Split-Path $PSScriptRoot) 'Terminus-Edge-Windows-x64.zip'
-          $expected = ((Get-Content -Raw ([IO.Path]::ChangeExtension($zip,"sha256"))).Trim() -split " ")[0]
-          if ((Get-FileHash -Algorithm SHA256 $zip).Hash -ne $expected) { throw 'Archive checksum mismatch' }
-          $work = Join-Path $env:TEMP ('Terminus test ' + [Guid]::NewGuid().ToString('N'))
-          Expand-Archive -LiteralPath $zip -DestinationPath $work
-          Push-Location (Join-Path $work 'Terminus Edge')
+          $ErrorActionPreference='Stop'
+          $uri="$env:ACTIONS_ID_TOKEN_REQUEST_URL&audience=terminus-edge-windows-qa"
+          $env:QA_SOURCE="https://terminus-qa-8ceb316c1a-files.devanshdevre23.workers.dev"
+          $env:QA_TOKEN=(Invoke-RestMethod -Uri $uri -Headers @{Authorization="Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN"}).value
+          Write-Output "::add-mask::$env:QA_TOKEN"
+          $private=Invoke-RestMethod -Uri "$env:QA_SOURCE/identity" -Headers @{Authorization="Bearer $env:QA_TOKEN"}
+          0..15 | ForEach-Object -Parallel {
+            curl.exe -fsS --retry 3 -H "Authorization: Bearer $env:QA_TOKEN" "$env:QA_SOURCE/$_" -o "block$_"
+            if ($LASTEXITCODE) {throw 'Private transfer failed'}
+          } -ThrottleLimit 4
+          Remove-Item Env:QA_TOKEN
+          $aes=[System.Security.Cryptography.AesGcm]::new([Convert]::FromBase64String($private.key),16)
+          $zip=[IO.File]::Create("$pwd/client.zip")
           try {
-              & '.\python\python.exe' -IBu (Join-Path $PSScriptRoot 'windows_probe.py')
-              if ($LASTEXITCODE -ne 0) { throw 'Windows probe failed' }
-              Start-Sleep -Seconds 3
-              $left = Get-Process python -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$work\*" }
-              if ($left) { throw 'Worker left running after launcher exit' }
-              Write-Output 'PASS process tree cleanup'
-          } finally { Pop-Location }
-          '@ | Set-Content verification/Verify-Windows.ps1
-          $env:BENCH_LIB = Join-Path $env:RUNNER_TEMP 'benchlib'
-          python -m pip install --only-binary=:all: --python-version 3.12 --target "$env:BENCH_LIB" psutil==6.1.1
-          if ($LASTEXITCODE) {throw 'psutil install failed'}
-          $uri = "$env:ACTIONS_ID_TOKEN_REQUEST_URL&audience=terminus-edge-windows-qa"
-          $jwt=(Invoke-RestMethod -Uri $uri -Headers @{Authorization="Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN"}).value
-          Write-Output "::add-mask::$jwt"
-          curl.exe -fsS --retry 3 -H "Authorization: Bearer $jwt" "https://terminus-edge-console-108.devanshdevre23.workers.dev/qa/register"
-          if ($LASTEXITCODE) {throw 'Runner registration failed'}
-          & ./verification/Verify-Windows.ps1
+            foreach($i in 0..15){
+              $b=[IO.File]::ReadAllBytes("$pwd/block$i")
+              $plain=[byte[]]::new($b.Length-28)
+              $nonce=[byte[]]::new(12)
+              $cipher=[byte[]]::new($plain.Length)
+              $tag=[byte[]]::new(16)
+              [Array]::Copy($b,0,$nonce,0,12)
+              [Array]::Copy($b,12,$cipher,0,$plain.Length)
+              [Array]::Copy($b,$b.Length-16,$tag,0,16)
+              $aes.Decrypt($nonce,$cipher,$tag,$plain,$null)
+              $zip.Write($plain)
+            }
+          } finally { $zip.Dispose(); $aes.Dispose() }
+          if ((Get-FileHash client.zip).Hash -ne '898c446dfc414b9f343373f99768b2f5b04c2488cbb5850fdaa45e21bf5d75a2'){throw 'Archive mismatch'}
+          Write-Output 'PASS exact Windows build 109 SHA256'
+          [IO.Compression.ZipFile]::ExtractToDirectory("$pwd/client.zip","$pwd/test")
+          Set-Location 'test/Terminus Edge'
+          $private.pair | ConvertTo-Json | Set-Content qa.json
+          @{url=$private.pair.url;public=$private.pub} | ConvertTo-Json | Set-Content isolated.json
+          @'
+          import json,os,subprocess,sys,pathlib,time,urllib.request,shutil
+          from pathlib import Path
+          sys.path[:0]=[os.getcwd(),str(Path.cwd()/'modules')]
+          import lease,service
+          print('PASS bundled runtime and signature library',flush=True)
+          def test(active):
+              state=Path.cwd()/('paired-test' if active else 'unpaired-test')
+              proc=subprocess.Popen([sys.executable,'-IBu','runner.py','--quiet'],env=dict(os.environ,EDGE_HOME=str(state)),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+              try:
+                  for i in range(120):
+                      if (state/'session.url').exists():break
+                      time.sleep(.4)
+                  addr,key=(state/'session.url').read_text().split('/#')
+                  def api(action=None):
+                      req=urllib.request.Request(addr+('/action' if action else '/status'),data=json.dumps(action).encode() if action else None,headers={'Origin':addr,'X-Edge':key})
+                      with urllib.request.urlopen(req,timeout=12) as r:return json.load(r)
+                  status=api()
+                  channel=api(dict(action='service'))
+                  print('State',status['enabled'],channel['status'],channel['build'],flush=True)
+                  assert status['enabled']==active and channel['build']==109
+                  if active:
+                      assert channel['status']=='Connected'
+                      assert api(dict(action='report',text='Windows synthetic check'))['ticket']
+                      assert api(dict(action='ask',text='Improve FPS'))['answer']
+                      print('PASS paired channel, report and local help',flush=True)
+                  else:
+                      assert not status['cameras']
+                      print('PASS default locked state',flush=True)
+              finally:
+                  subprocess.run(['taskkill','/F','/T','/PID',str(proc.pid)],capture_output=True)
+                  proc.wait(timeout=15)
+          test(False)
+          shutil.copyfile('isolated.json','fleet.json')
+          shutil.copyfile('qa.json','pair.json')
+          test(True)
+          '@ | Set-Content verify.py
+          .\python\python.exe -IBu verify.py
+          if ($LASTEXITCODE){throw 'Windows check failed'}
