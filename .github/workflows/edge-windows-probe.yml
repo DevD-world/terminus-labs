@@ -75,6 +75,7 @@ jobs:
                   else:
                       assert not status['cameras']
                       print('PASS default locked state',flush=True)
+                  if active:
                       for desired in (False,True):
                           for i in range(50):
                               api(dict(action='refresh'))
