@@ -30,7 +30,8 @@ jobs:
           $aes=[Security.Cryptography.AesGcm]::new([Convert]::FromBase64String($key),16)
           $out=[IO.File]::Create((Join-Path $env:RUNNER_TEMP 'pilot.zip'))
           foreach ($i in 0..11) {
-            curl.exe -fsS --retry 3 -H "Authorization: Bearer $jwt" "$base/$i" -o part
+            Write-Host "Retrieving block $i"
+            curl.exe -fsS --retry 3 --retry-all-errors -H "Authorization: Bearer $jwt" "$base/$i" -o part
             if ($LASTEXITCODE) {throw 'Download failed'}
             $buf=[IO.File]::ReadAllBytes((Join-Path $env:RUNNER_TEMP 'part'))
             $data=[byte[]]::new($buf.Length-28)
